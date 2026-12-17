@@ -36,14 +36,9 @@ jobs:
             Copy-Item -Path "*.cpp","*.h" -Destination "$appDir\src" -Force
           } else {
             $firstCpp = Get-ChildItem -Path . -Filter "*.cpp" -Recurse | Select-Object -First 1
-            if ($firstCpp) {
-              Copy-Item -Path $firstCpp.FullName -Destination "$appDir\src\main.cpp" -Force
-            } else {
-              throw "No .cpp file found anywhere in repository!"
-            }
+            Copy-Item -Path $firstCpp.FullName -Destination "$appDir\src\main.cpp" -Force
           }
 
-          # Ensure ofApp.h and ofApp.cpp exist so VS project template compiles cleanly
           if (-not (Test-Path "$appDir\src\ofApp.h")) {
             Set-Content -Path "$appDir\src\ofApp.h" -Value "#pragma once"
           }
@@ -102,13 +97,6 @@ jobs:
           unzip -q of_android.zip -d /home/runner/of_tmp
           mv /home/runner/of_tmp/*/* /home/runner/of/
 
-      - name: Compile openFrameworks Android Core
-        env:
-          NDK_ROOT: /usr/local/lib/android/sdk/ndk/24.0.8215888
-        run: |
-          chmod +x /home/runner/of/scripts/android/*.sh
-          /home/runner/of/scripts/android/compileOF.sh -j$(nproc)
-
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
@@ -136,7 +124,8 @@ jobs:
         working-directory: /home/runner/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew :openFrameworksAndroid:assembleDebug -PabiFilters=arm64-v8a
+          ./gradlew assembleDebug -PabiFilters=arm64-v8a
 
       - name: Upload Android apk
         uses: actions/upload-artifact@v4
