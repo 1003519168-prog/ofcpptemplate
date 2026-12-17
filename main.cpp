@@ -326,7 +326,8 @@ public:
     }
 
     void draw() override {
-        const EditorTheme& th = themes[ofClamp(themeSlider, 0, 3)];
+1. const EditorTheme& th = themes[ofClamp(static_cast<int>(themeSlider), 0, 3)];
+
         ofBackground(th.appBg);
         if (splitHalfToggle) { drawPane(0, th); drawPane(1, th); }
         else drawPane(activePane, th);
