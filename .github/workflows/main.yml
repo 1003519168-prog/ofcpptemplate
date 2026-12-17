@@ -40,14 +40,25 @@ jobs:
             Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
           }
 
-          $pg = Get-ChildItem -Path "C:\of\root" -Filter "projectGenerator.exe" -Recurse | Select-Object -First 1
-          & $pg.FullName -o"C:\of\root" -p"vs" "$appDir"
+          # Target the headless CLI projectGenerator.exe (not the Electron GUI wrapper)
+          $cliPg = "C:\of\root\projectGenerator\resources\app\app\projectGenerator.exe"
+          if (-not (Test-Path $cliPg)) {
+            $cliPg = (Get-ChildItem -Path "C:\of\root\projectGenerator" -Filter "projectGenerator.exe" -Recurse | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1).FullName
+          }
+          Write-Host "Using CLI ProjectGenerator: $cliPg"
+          & $cliPg -o "C:\of\root" -p "vs" "$appDir"
+
+          $sln = Get-ChildItem -Path $appDir -Filter "*.sln" | Select-Object -First 1
+          if (-not $sln) {
+            throw "ProjectGenerator did not create a .sln file in $appDir"
+          }
+          echo "SLN_PATH=$($sln.FullName)" >> $env:GITHUB_ENV
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
       - name: Compile Windows exe
-        run: msbuild "C:\of\root\apps\myApps\cloudApp\cloudApp.sln" /p:Configuration=Release /p:Platform=x64
+        run: msbuild "${{ env.SLN_PATH }}" /p:Configuration=Release /p:Platform=x64
 
       - name: Upload Windows exe
         uses: actions/upload-artifact@v4
@@ -77,14 +88,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "of_v${OF_VERSION}_android_windows_release.zip" --output of_android.zip
-          mkdir -p ~/of_tmp ~/of
-          unzip -q of_android.zip -d ~/of_tmp
-          mv ~/of_tmp/*/* ~/of/
+          mkdir -p /home/runner/of_tmp /home/runner/of
+          unzip -q of_android.zip -d /home/runner/of_tmp
+          mv /home/runner/of_tmp/*/* /home/runner/of/
 
       - name: Generate Android Project at Runtime
         run: |
-          APP_DIR=~/of/apps/myApps/cloudApp
-          cp -r ~/of/examples/android/androidEmptyExample "$APP_DIR"
+          APP_DIR=/home/runner/of/apps/myApps/cloudApp
+          cp -r /home/runner/of/examples/android/androidEmptyExample "$APP_DIR"
           rm -rf "$APP_DIR/src"
           mkdir -p "$APP_DIR/src"
 
@@ -103,7 +114,7 @@ jobs:
           echo "ndk.dir=$NDK_PATH" >> "$APP_DIR/local.properties"
 
       - name: Compile Android apk
-        working-directory: ~/of/apps/myApps/cloudApp
+        working-directory: /home/runner/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -112,4 +123,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-debug
-          path: ~/of/apps/myApps/cloudApp/build/outputs/apk/debug/*.apk
+          path: /home/runner/of/apps/myApps/cloudApp/build/outputs/apk/debug/*.apk
