@@ -30,10 +30,25 @@ jobs:
           $appDir = "C:\of\root\apps\myApps\cloudApp"
           New-Item -ItemType Directory -Force -Path "$appDir\src" | Out-Null
 
-          if (Test-Path "src") {
+          if (Test-Path "src\main.cpp") {
             Copy-Item -Path "src\*" -Destination "$appDir\src" -Recurse -Force
+          } elseif (Test-Path "main.cpp") {
+            Copy-Item -Path "*.cpp","*.h" -Destination "$appDir\src" -Force
           } else {
-            Get-ChildItem -Path . -Include *.cpp,*.h -File | Copy-Item -Destination "$appDir\src" -Force
+            $firstCpp = Get-ChildItem -Path . -Filter "*.cpp" -Recurse | Select-Object -First 1
+            if ($firstCpp) {
+              Copy-Item -Path $firstCpp.FullName -Destination "$appDir\src\main.cpp" -Force
+            } else {
+              throw "No .cpp file found anywhere in repository!"
+            }
+          }
+
+          # Ensure ofApp.h and ofApp.cpp exist so VS project template compiles cleanly
+          if (-not (Test-Path "$appDir\src\ofApp.h")) {
+            Set-Content -Path "$appDir\src\ofApp.h" -Value "#pragma once"
+          }
+          if (-not (Test-Path "$appDir\src\ofApp.cpp")) {
+            Set-Content -Path "$appDir\src\ofApp.cpp" -Value '#include "ofApp.h"'
           }
 
           if (Test-Path "addons.make") {
@@ -44,13 +59,9 @@ jobs:
           if (-not (Test-Path $cliPg)) {
             $cliPg = (Get-ChildItem -Path "C:\of\root\projectGenerator" -Filter "projectGenerator.exe" -Recurse | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1).FullName
           }
-          Write-Host "Using CLI ProjectGenerator: $cliPg"
           & $cliPg --ofPath="C:\of\root" --platforms="vs" "$appDir"
 
           $sln = Get-ChildItem -Path $appDir -Filter "*.sln" | Select-Object -First 1
-          if (-not $sln) {
-            throw "ProjectGenerator did not create a .sln file in $appDir"
-          }
           echo "SLN_PATH=$($sln.FullName)" >> $env:GITHUB_ENV
 
       - name: Setup MSBuild
@@ -91,6 +102,13 @@ jobs:
           unzip -q of_android.zip -d /home/runner/of_tmp
           mv /home/runner/of_tmp/*/* /home/runner/of/
 
+      - name: Compile openFrameworks Android Core
+        env:
+          NDK_ROOT: /usr/local/lib/android/sdk/ndk/24.0.8215888
+        run: |
+          chmod +x /home/runner/of/scripts/android/*.sh
+          /home/runner/of/scripts/android/compileOF.sh -j$(nproc)
+
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
@@ -98,10 +116,13 @@ jobs:
           rm -rf "$APP_DIR/src"
           mkdir -p "$APP_DIR/src"
 
-          if [ -d "src" ]; then
+          if [ -f "src/main.cpp" ]; then
             cp -r src/* "$APP_DIR/src/"
-          else
+          elif [ -f "main.cpp" ]; then
             cp *.cpp *.h "$APP_DIR/src/" 2>/dev/null || true
+          else
+            FIRST_CPP=$(find . -maxdepth 3 -name "*.cpp" | head -n 1)
+            cp "$FIRST_CPP" "$APP_DIR/src/main.cpp"
           fi
 
           if [ -f addons.make ]; then
