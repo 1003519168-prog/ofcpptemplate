@@ -119,6 +119,9 @@ jobs:
             cp addons.make "$APP_DIR/addons.make"
           fi
 
+          sed -i "s/ndk\.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'.*/ndk.abiFilters 'arm64-v8a'/" "$APP_DIR/ofApp/build.gradle"
+          grep -Fq "ndk.abiFilters 'arm64-v8a'" "$APP_DIR/ofApp/build.gradle"
+
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
 
       - name: Build openFrameworks Android native library
