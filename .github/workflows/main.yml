@@ -17,8 +17,9 @@ jobs:
       - name: Download and Extract oF Windows
         shell: pwsh
         run: |
-          $url = "https://github.com"
-          Invoke-WebRequest -Uri $url -OutFile of_win.zip
+          $ver = $env:OF_VERSION
+          $url = "https://github.com{ver}_vs_64_release.zip"
+          curl.exe -L -s "$url" -o of_win.zip
           Expand-Archive -Path of_win.zip -DestinationPath C:\of
           $extracted = Get-ChildItem -Path C:\of -Directory | Select-Object -First 1
           Rename-Item -Path $extracted.FullName -NewName "root"
@@ -32,7 +33,7 @@ jobs:
           if (Test-Path "addons.make") {
             Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
           }
-          & "C:\of\root\projectGenerator\projectGenerator.exe" -o"C:\of\root" -p"vs" "$appDir"
+          & "C:\of\root\projectGenerator\projectGenerator.exe" -o"C:\of\root" -p"vs" -t"2022" "$appDir"
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -59,16 +60,14 @@ jobs:
           java-version: "17"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install NDK and CMake
-        run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "ndk;25.2.9519653" "cmake;3.22.1"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools ndk;25.2.9519653 cmake;3.22.1"
 
       - name: Download and Extract oF Android
         run: |
-          wget -q "https://github.com{OF_VERSION}/of_v${OF_VERSION}_android_release.tar.gz" -O of_android.tar.gz
+          URL="https://github.com{OF_VERSION}/of_v${OF_VERSION}_android_release.tar.gz"
+          curl -L -s "$URL" -o of_android.tar.gz
           mkdir -p ~/of
           tar -xzf of_android.tar.gz -C ~/of --strip-components=1
 
