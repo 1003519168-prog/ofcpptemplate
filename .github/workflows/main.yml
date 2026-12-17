@@ -127,6 +127,14 @@ jobs:
         run: |
           chmod +x gradlew
           sed -i 's#gradle-[0-9][0-9.]*-bin\.zip#gradle-8.11.1-bin.zip#' gradle/wrapper/gradle-wrapper.properties
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'EOF'
+          systemProp.javax.xml.parsers.SAXParserFactory=com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl
+          systemProp.javax.xml.parsers.DocumentBuilderFactory=com.sun.org.apache.xerces.internal.jaxp.DocumentBuilderFactoryImpl
+          systemProp.javax.xml.transform.TransformerFactory=com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl
+          EOF
+          grep -F 'systemProp.javax.xml.parsers.SAXParserFactory=' "$HOME/.gradle/gradle.properties"
+          ./gradlew --stop
           ./gradlew assembleDebug -PabiFilters=arm64-v8a
 
       - name: Upload Android apk
