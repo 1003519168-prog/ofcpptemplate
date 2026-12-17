@@ -19,7 +19,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download $env:OF_VERSION -R openframeworks/openFrameworks -p "*vs_64_release.zip" -O of_win.zip
+          gh release download $env:OF_VERSION -R openframeworks/openFrameworks -p "of_v${env:OF_VERSION}_vs_64_release.zip" --output of_win.zip
           Expand-Archive -Path of_win.zip -DestinationPath C:\of
           $extracted = Get-ChildItem -Path C:\of -Directory | Select-Object -First 1
           Rename-Item -Path $extracted.FullName -NewName "root"
@@ -39,7 +39,9 @@ jobs:
           if (Test-Path "addons.make") {
             Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
           }
-          & "C:\of\root\projectGenerator\projectGenerator.exe" -o"C:\of\root" -p"vs" -t"2022" "$appDir"
+
+          $pg = Get-ChildItem -Path "C:\of\root" -Filter "projectGenerator.exe" -Recurse | Select-Object -First 1
+          & $pg.FullName -o"C:\of\root" -p"vs" "$appDir"
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -68,19 +70,15 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools ndk;25.2.9519653 cmake;3.22.1"
+          packages: "platform-tools ndk;29.0.14206865 cmake;3.22.1"
 
       - name: Download and Extract oF Android
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "*android*" -O of_android_pkg
+          gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "of_v${OF_VERSION}_android_windows_release.zip" --output of_android.zip
           mkdir -p ~/of_tmp ~/of
-          if file of_android_pkg | grep -q "Zip archive"; then
-            unzip -q of_android_pkg -d ~/of_tmp
-          else
-            tar -xf of_android_pkg -C ~/of_tmp
-          fi
+          unzip -q of_android.zip -d ~/of_tmp
           mv ~/of_tmp/*/* ~/of/
 
       - name: Generate Android Project at Runtime
@@ -99,6 +97,7 @@ jobs:
           if [ -f addons.make ]; then
             cp addons.make "$APP_DIR/addons.make"
           fi
+
           NDK_PATH=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 | head -n 1)
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
           echo "ndk.dir=$NDK_PATH" >> "$APP_DIR/local.properties"
@@ -114,4 +113,3 @@ jobs:
         with:
           name: android-apk-debug
           path: ~/of/apps/myApps/cloudApp/build/outputs/apk/debug/*.apk
-
