@@ -1,6 +1,6 @@
 #include "ofMain.h"
 #include "ofxGui.h"
-//eastereggoiia
+//easteregg
 #ifdef TARGET_ANDROID
 #include "ofxAndroid.h"
 #include <jni.h>
