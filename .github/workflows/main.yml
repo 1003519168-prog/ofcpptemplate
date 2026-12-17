@@ -131,4 +131,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-debug
-          path: /home/runner/of/apps/myApps/cloudApp/build/outputs/apk/debug/*.apk
+          path: /home/runner/of/apps/myApps/cloudApp/**/build/outputs/apk/**/*.apk
