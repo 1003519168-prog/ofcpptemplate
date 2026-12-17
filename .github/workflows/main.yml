@@ -1,4 +1,4 @@
-name: Build oF (Runtime Project Gen)
+name: Build oF Full App (Windows and Android)
 
 on:
   push:
@@ -8,96 +8,90 @@ env:
   OF_VERSION: "0.12.1"
 
 jobs:
-  # ==========================================
-  # 1. WINDOWS .EXE (Runtime VS Project Gen)
-  # ==========================================
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout your src/ and addons.make
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Download & Extract oF Windows
+      - name: Download and Extract oF Windows
         shell: pwsh
         run: |
-          $url = "https://github.com{{ env.OF_VERSION }}/of_v${{ env.OF_VERSION }}_vs_release.zip"
+          $url = "https://github.com"
           Invoke-WebRequest -Uri $url -OutFile of_win.zip
           Expand-Archive -Path of_win.zip -DestinationPath C:\of
-          Rename-Item -Path "C:\of\of_v${{ env.OF_VERSION }}_vs_release" -NewName "C:\of\root"
+          $extracted = Get-ChildItem -Path C:\of -Directory | Select-Object -First 1
+          Rename-Item -Path $extracted.FullName -NewName "root"
 
-      - name: Generate Project & Copy Your Source
+      - name: Generate VS Project at Runtime
         shell: pwsh
         run: |
           $appDir = "C:\of\root\apps\myApps\cloudApp"
-          New-Item -ItemType Directory -Force -Path $appDir
+          New-Item -ItemType Directory -Force -Path $appDir | Out-Null
           Copy-Item -Path "src" -Destination "$appDir\src" -Recurse -Force
-          if (Test-Path "addons.make") { Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force }
-          
-          # Run oF Project Generator CLI at runtime
-          C:\of\root\projectGenerator\projectGenerator.exe -o"C:\of\root" -p"vs" "$appDir"
+          if (Test-Path "addons.make") {
+            Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
+          }
+          & "C:\of\root\projectGenerator\projectGenerator.exe" -o"C:\of\root" -p"vs" "$appDir"
 
-      - name: Setup MSBuild & Compile .exe
+      - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build Windows Release
+      - name: Compile Windows exe
         run: msbuild "C:\of\root\apps\myApps\cloudApp\cloudApp.sln" /p:Configuration=Release /p:Platform=x64
 
-      - name: Upload Windows .exe Artifact
+      - name: Upload Windows exe
         uses: actions/upload-artifact@v4
         with:
           name: windows-exe-release
           path: C:\of\root\apps\myApps\cloudApp\bin\
 
-  # ==========================================
-  # 2. ANDROID .APK (Runtime Template Copy)
-  # ==========================================
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout your src/ and addons.make
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17 & Android NDK
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: "temurin"
+          java-version: "17"
 
-      - name: Setup Android SDK & NDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install NDK & CMake
-        run: sdkmanager "ndk;25.2.9519653" "cmake;3.22.1"
-
-      - name: Download & Extract oF Android
+      - name: Install NDK and CMake
         run: |
-          wget -q "https://github.com{{ env.OF_VERSION }}/of_v${{ env.OF_VERSION }}_android_release.tar.gz" -O of_android.tar.gz
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "ndk;25.2.9519653" "cmake;3.22.1"
+
+      - name: Download and Extract oF Android
+        run: |
+          wget -q "https://github.com{OF_VERSION}/of_v${OF_VERSION}_android_release.tar.gz" -O of_android.tar.gz
           mkdir -p ~/of
           tar -xzf of_android.tar.gz -C ~/of --strip-components=1
 
-      - name: Generate Android Project from Official Template at Runtime
+      - name: Generate Android Project at Runtime
         run: |
           APP_DIR=~/of/apps/myApps/cloudApp
-          # Clone official androidEmptyExample to auto-generate build.gradle, Manifest & Java glue
           cp -r ~/of/examples/android/androidEmptyExample "$APP_DIR"
-          
-          # Inject your src/ and addons.make
           rm -rf "$APP_DIR/src"
           cp -r src "$APP_DIR/src"
-          [ -f addons.make ] && cp addons.make "$APP_DIR/addons.make"
-
-          # Point Gradle to the runner's Android SDK and NDK
-          NDK_PATH=$(find $ANDROID_HOME/ndk -maxdepth 1 -mindepth 1 | head -n 1)
+          if [ -f addons.make ]; then
+            cp addons.make "$APP_DIR/addons.make"
+          fi
+          NDK_PATH=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 | head -n 1)
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
           echo "ndk.dir=$NDK_PATH" >> "$APP_DIR/local.properties"
 
-      - name: Compile Android .apk
+      - name: Compile Android apk
         working-directory: ~/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload Android .apk Artifact
+      - name: Upload Android apk
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-debug
