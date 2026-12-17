@@ -16,10 +16,10 @@ jobs:
 
       - name: Download and Extract oF Windows
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ver = $env:OF_VERSION
-          $url = "https://github.com{ver}_vs_64_release.zip"
-          curl.exe -L -s "$url" -o of_win.zip
+          gh release download $env:OF_VERSION -R openframeworks/openFrameworks -p "*_vs_64_release.zip" -O of_win.zip
           Expand-Archive -Path of_win.zip -DestinationPath C:\of
           $extracted = Get-ChildItem -Path C:\of -Directory | Select-Object -First 1
           Rename-Item -Path $extracted.FullName -NewName "root"
@@ -65,9 +65,10 @@ jobs:
           packages: "platform-tools ndk;25.2.9519653 cmake;3.22.1"
 
       - name: Download and Extract oF Android
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          URL="https://github.com{OF_VERSION}/of_v${OF_VERSION}_android_release.tar.gz"
-          curl -L -s "$URL" -o of_android.tar.gz
+          gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "*_android_release.tar.gz" -O of_android.tar.gz
           mkdir -p ~/of
           tar -xzf of_android.tar.gz -C ~/of --strip-components=1
 
