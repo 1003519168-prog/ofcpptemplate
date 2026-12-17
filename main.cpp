@@ -5,7 +5,7 @@
 #include "ofxAndroid.h"
 #include <jni.h>
 #endif
-
+//
 struct EditorTheme {
     string name;
     ofColor appBg, paneBg, headerBg, activeBorder, inactiveBorder;
