@@ -40,13 +40,12 @@ jobs:
             Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
           }
 
-          # Target the headless CLI projectGenerator.exe (not the Electron GUI wrapper)
           $cliPg = "C:\of\root\projectGenerator\resources\app\app\projectGenerator.exe"
           if (-not (Test-Path $cliPg)) {
             $cliPg = (Get-ChildItem -Path "C:\of\root\projectGenerator" -Filter "projectGenerator.exe" -Recurse | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1).FullName
           }
           Write-Host "Using CLI ProjectGenerator: $cliPg"
-          & $cliPg -o "C:\of\root" -p "vs" "$appDir"
+          & $cliPg --ofPath="C:\of\root" --platforms="vs" "$appDir"
 
           $sln = Get-ChildItem -Path $appDir -Filter "*.sln" | Select-Object -First 1
           if (-not $sln) {
@@ -81,7 +80,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools ndk;29.0.14206865 cmake;3.22.1"
+          packages: "platform-tools ndk;24.0.8215888 cmake;3.22.1"
 
       - name: Download and Extract oF Android
         env:
@@ -109,9 +108,8 @@ jobs:
             cp addons.make "$APP_DIR/addons.make"
           fi
 
-          NDK_PATH=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 | head -n 1)
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
-          echo "ndk.dir=$NDK_PATH" >> "$APP_DIR/local.properties"
+          echo "ndk.dir=$ANDROID_HOME/ndk/24.0.8215888" >> "$APP_DIR/local.properties"
 
       - name: Compile Android apk
         working-directory: /home/runner/of/apps/myApps/cloudApp
