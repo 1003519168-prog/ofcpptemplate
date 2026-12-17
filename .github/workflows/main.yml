@@ -19,7 +19,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download $env:OF_VERSION -R openframeworks/openFrameworks -p "*_vs_64_release.zip" -O of_win.zip
+          gh release download $env:OF_VERSION -R openframeworks/openFrameworks -p "*vs_64_release.zip" -O of_win.zip
           Expand-Archive -Path of_win.zip -DestinationPath C:\of
           $extracted = Get-ChildItem -Path C:\of -Directory | Select-Object -First 1
           Rename-Item -Path $extracted.FullName -NewName "root"
@@ -28,8 +28,14 @@ jobs:
         shell: pwsh
         run: |
           $appDir = "C:\of\root\apps\myApps\cloudApp"
-          New-Item -ItemType Directory -Force -Path $appDir | Out-Null
-          Copy-Item -Path "src" -Destination "$appDir\src" -Recurse -Force
+          New-Item -ItemType Directory -Force -Path "$appDir\src" | Out-Null
+
+          if (Test-Path "src") {
+            Copy-Item -Path "src\*" -Destination "$appDir\src" -Recurse -Force
+          } else {
+            Get-ChildItem -Path . -Include *.cpp,*.h -File | Copy-Item -Destination "$appDir\src" -Force
+          }
+
           if (Test-Path "addons.make") {
             Copy-Item -Path "addons.make" -Destination "$appDir\addons.make" -Force
           }
@@ -68,16 +74,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "*_android_release.tar.gz" -O of_android.tar.gz
-          mkdir -p ~/of
-          tar -xzf of_android.tar.gz -C ~/of --strip-components=1
+          gh release download "$OF_VERSION" -R openframeworks/openFrameworks -p "*android*" -O of_android_pkg
+          mkdir -p ~/of_tmp ~/of
+          if file of_android_pkg | grep -q "Zip archive"; then
+            unzip -q of_android_pkg -d ~/of_tmp
+          else
+            tar -xf of_android_pkg -C ~/of_tmp
+          fi
+          mv ~/of_tmp/*/* ~/of/
 
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=~/of/apps/myApps/cloudApp
           cp -r ~/of/examples/android/androidEmptyExample "$APP_DIR"
           rm -rf "$APP_DIR/src"
-          cp -r src "$APP_DIR/src"
+          mkdir -p "$APP_DIR/src"
+
+          if [ -d "src" ]; then
+            cp -r src/* "$APP_DIR/src/"
+          else
+            cp *.cpp *.h "$APP_DIR/src/" 2>/dev/null || true
+          fi
+
           if [ -f addons.make ]; then
             cp addons.make "$APP_DIR/addons.make"
           fi
@@ -96,3 +114,4 @@ jobs:
         with:
           name: android-apk-debug
           path: ~/of/apps/myApps/cloudApp/build/outputs/apk/debug/*.apk
+
