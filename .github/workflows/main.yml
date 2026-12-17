@@ -100,7 +100,7 @@ jobs:
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
-          CORE_DIR=/home/runner/of/libs/openFrameworksCompiled/project/android
+          mkdir -p "$(dirname "$APP_DIR")"
           cp -r /home/runner/of/examples/android/androidEmptyExample "$APP_DIR"
           rm -rf "$APP_DIR/src"
           mkdir -p "$APP_DIR/src"
@@ -108,7 +108,8 @@ jobs:
           if [ -f "src/main.cpp" ]; then
             cp -r src/* "$APP_DIR/src/"
           elif [ -f "main.cpp" ]; then
-            cp *.cpp *.h "$APP_DIR/src/" 2>/dev/null || true
+            cp main.cpp "$APP_DIR/src/main.cpp"
+            find . -maxdepth 1 -type f -name '*.h' -exec cp {} "$APP_DIR/src/" \;
           else
             FIRST_CPP=$(find . -maxdepth 3 -name "*.cpp" | head -n 1)
             cp "$FIRST_CPP" "$APP_DIR/src/main.cpp"
@@ -118,19 +119,14 @@ jobs:
             cp addons.make "$APP_DIR/addons.make"
           fi
 
-          for TARGET_DIR in "$APP_DIR" "$CORE_DIR"; do
-            if [ -d "$TARGET_DIR" ]; then
-              echo "sdk.dir=$ANDROID_HOME" > "$TARGET_DIR/local.properties"
-              echo "ndk.dir=$ANDROID_HOME/ndk/24.0.8215888" >> "$TARGET_DIR/local.properties"
-            fi
-          done
+          echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
+          echo "ndk.dir=$ANDROID_HOME/ndk/24.0.8215888" >> "$APP_DIR/local.properties"
 
       - name: Compile Android apk
         working-directory: /home/runner/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
-          CORE_DIR=/home/runner/of/libs/openFrameworksCompiled/project/android
-          ./gradlew -p "$CORE_DIR" assembleDebug -PabiFilters=arm64-v8a
+          sed -i 's#gradle-[0-9][0-9.]*-bin\.zip#gradle-8.11.1-bin.zip#' gradle/wrapper/gradle-wrapper.properties
           ./gradlew assembleDebug -PabiFilters=arm64-v8a
 
       - name: Upload Android apk
