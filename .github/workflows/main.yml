@@ -86,7 +86,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools ndk;28.0.13004108 cmake;3.22.1"
+          packages: "platform-tools ndk;24.0.8215888 ndk;28.0.13004108 cmake;3.22.1"
 
       - name: Download and Extract oF Android
         env:
@@ -120,7 +120,6 @@ jobs:
           fi
 
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
-          echo "ndk.dir=$ANDROID_HOME/ndk/28.0.13004108" >> "$APP_DIR/local.properties"
 
       - name: Build openFrameworks Android native library
         working-directory: /home/runner/of/libs/openFrameworksCompiled/project/android
