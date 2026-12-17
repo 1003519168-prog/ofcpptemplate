@@ -351,16 +351,20 @@ public:
     }
 
     void triggerAndroidKeyboard() {
+    void triggerAndroidKeyboard() {
 #ifdef TARGET_ANDROID
-        JNIEnv* env = ofGetJNIEnv();
-        jclass activityClass = env->GetObjectClass(ofGetAndroidActivity());
-        jmethodID showKeyboard = env->GetMethodID(activityClass, "showSoftKeyboard", "()V");
-        if (showKeyboard) {
-            env->CallVoidMethod(ofGetAndroidActivity(), showKeyboard);
-            return;
+        JNIEnv* env = ofxGetJNIEnv();
+        jobject activity = ofxGetOFActivity();
+        if (env && activity) {
+            jclass activityClass = env->GetObjectClass(activity);
+            jmethodID showKeyboard = env->GetMethodID(activityClass, "showSoftKeyboard", "()V");
+            if (showKeyboard) {
+                env->CallVoidMethod(activity, showKeyboard);
+            }
         }
 #endif
     }
+
 
     void setStatus(const string& msg) {
         statusMessage = msg;
