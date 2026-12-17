@@ -181,7 +181,7 @@ public:
         savePane(other);
         setStatus("Copied to other half");
     }
-    string getIndentUnit() const {
+    string getIndentUnit() {
         return useTabsToggle ? "\t" : string(static_cast<size_t>(indentSpacesSlider), ' ');
     }
 
@@ -219,7 +219,7 @@ public:
 
     void setStatus(const string& msg) { statusMessage = msg; statusTimer = 4.0f; }
 
-    ofColor getStyledLineColor(const string& line, const EditorTheme& th) const {
+    ofColor getStyledLineColor(const string& line, const EditorTheme& th) {
         if (!syntaxToggle) return th.textColor;
         size_t first = line.find_first_not_of(" \t");
         if (first == string::npos) return th.textColor;
