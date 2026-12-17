@@ -100,6 +100,7 @@ jobs:
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
+          CORE_DIR=/home/runner/of/libs/openFrameworksCompiled/project/android
           cp -r /home/runner/of/examples/android/androidEmptyExample "$APP_DIR"
           rm -rf "$APP_DIR/src"
           mkdir -p "$APP_DIR/src"
@@ -117,14 +118,19 @@ jobs:
             cp addons.make "$APP_DIR/addons.make"
           fi
 
-          echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
-          echo "ndk.dir=$ANDROID_HOME/ndk/24.0.8215888" >> "$APP_DIR/local.properties"
+          for TARGET_DIR in "$APP_DIR" "$CORE_DIR"; do
+            if [ -d "$TARGET_DIR" ]; then
+              echo "sdk.dir=$ANDROID_HOME" > "$TARGET_DIR/local.properties"
+              echo "ndk.dir=$ANDROID_HOME/ndk/24.0.8215888" >> "$TARGET_DIR/local.properties"
+            fi
+          done
 
       - name: Compile Android apk
         working-directory: /home/runner/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
-          ./gradlew :openFrameworksAndroid:assembleDebug -PabiFilters=arm64-v8a
+          CORE_DIR=/home/runner/of/libs/openFrameworksCompiled/project/android
+          ./gradlew -p "$CORE_DIR" assembleDebug -PabiFilters=arm64-v8a
           ./gradlew assembleDebug -PabiFilters=arm64-v8a
 
       - name: Upload Android apk
