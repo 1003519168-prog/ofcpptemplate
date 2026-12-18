@@ -130,16 +130,17 @@ jobs:
           target_include_directories(ofapp PRIVATE "${PURE_OF_ROOT}/addons/ofxGui/src")
           EOF
           grep -Fq 'target_sources(ofapp PRIVATE ${OFX_GUI_SOURCES})' "$ANDROID_CPP_DIR/CMakeLists.txt"
-          sed -i "s/ndk\.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'.*/ndk.abiFilters 'arm64-v8a'/" "$APP_DIR/ofApp/build.gradle"
-          grep -Fq "ndk.abiFilters 'arm64-v8a'" "$APP_DIR/ofApp/build.gradle"
+          sed -i "s/ndk\.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'.*/ndk.abiFilters 'arm64-v8a', 'x86_64'/" "$APP_DIR/ofApp/build.gradle"
+          grep -Fq "ndk.abiFilters 'arm64-v8a', 'x86_64'" "$APP_DIR/ofApp/build.gradle"
 
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
 
       - name: Build openFrameworks Android native library
         working-directory: /home/runner/of/libs/openFrameworksCompiled/project/android
         run: |
-          ARCH=arm64-v8a NUM_CORES="$(nproc)" ./cmake.sh
+          ARCH="arm64-v8a x86_64" NUM_CORES="$(nproc)" ./cmake.sh
           test -f ../../lib/android/arm64-v8a/libopenFrameworksAndroid.so
+          test -f ../../lib/android/x86_64/libopenFrameworksAndroid.so
 
       - name: Compile Android apk
         working-directory: /home/runner/of/apps/myApps/cloudApp
@@ -154,10 +155,50 @@ jobs:
           EOF
           grep -F 'systemProp.javax.xml.parsers.SAXParserFactory=' "$HOME/.gradle/gradle.properties"
           ./gradlew --stop
-          ./gradlew assembleDebug -PabiFilters=arm64-v8a
+          ./gradlew assembleDebug -PabiFilters=arm64-v8a,x86_64
+
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch APK in Android emulator
+        uses: ReactiveCircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            APK="$(find /home/runner/of/apps/myApps/cloudApp -type f -name '*.apk' | sort | head -n 1)"
+            test -n "$APK"
+            adb install "$APK"
+            adb logcat -c
+            adb shell monkey -p cc.openframeworks.androidEmptyExample 1
+            sleep 20
+            adb shell dumpsys activity activities > android-activity.txt
+            adb exec-out screencap -p > android-emulator.png
+            adb logcat -d -v threadtime > android-logcat.txt
+            adb shell pidof cc.openframeworks.androidEmptyExample
+            if grep -Eq 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError' android-logcat.txt; then
+              grep -E -A12 -B4 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError' android-logcat.txt
+              exit 1
+            fi
 
       - name: Upload Android apk
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-debug
           path: /home/runner/of/apps/myApps/cloudApp/**/build/outputs/apk/**/*.apk
+
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-diagnostics
+          path: |
+            android-activity.txt
+            android-emulator.png
+            android-logcat.txt
