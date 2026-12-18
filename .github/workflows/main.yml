@@ -99,6 +99,10 @@ jobs:
 
       - name: Generate Android Project at Runtime
         run: |
+          OF_CMAKE_SCRIPT=/home/runner/of/libs/openFrameworksCompiled/project/android/cmake.sh
+          sed -i '/^ANDROID_NDK_PATH=/c\ANDROID_NDK_PATH="$ANDROID_SDK_PATH/ndk/28.0.13004108"' "$OF_CMAKE_SCRIPT"
+          grep -Fq 'ANDROID_NDK_PATH="$ANDROID_SDK_PATH/ndk/28.0.13004108"' "$OF_CMAKE_SCRIPT"
+
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
           ANDROID_CPP_DIR="$APP_DIR/ofApp/src/main/cpp"
           mkdir -p "$(dirname "$APP_DIR")"
