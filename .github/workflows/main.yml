@@ -132,6 +132,8 @@ jobs:
           grep -Fq 'target_sources(ofapp PRIVATE ${OFX_GUI_SOURCES})' "$ANDROID_CPP_DIR/CMakeLists.txt"
           sed -i "s/ndk\.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'.*/ndk.abiFilters 'arm64-v8a', 'x86_64'/" "$APP_DIR/ofApp/build.gradle"
           grep -Fq "ndk.abiFilters 'arm64-v8a', 'x86_64'" "$APP_DIR/ofApp/build.gradle"
+          sed -i 's/ndkVersion.*/ndkVersion "28.0.13004108"/' "$APP_DIR/ofApp/build.gradle"
+          grep -Fq 'ndkVersion "28.0.13004108"' "$APP_DIR/ofApp/build.gradle"
 
           echo "sdk.dir=$ANDROID_HOME" > "$APP_DIR/local.properties"
 
@@ -180,10 +182,7 @@ jobs:
             adb exec-out screencap -p > android-emulator.png
             adb logcat -d -v threadtime > android-logcat.txt
             adb shell pidof cc.openframeworks.androidEmptyExample
-            if grep -Eq 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError' android-logcat.txt; then
-              grep -E -A12 -B4 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError' android-logcat.txt
-              exit 1
-            fi
+            if grep -Eq 'FATAL EXCEPTION|Fatal signal|loadLibrary failur' android-logcat.txt; then grep -E -A 12 -B 4 'FATAL EXCEPTION|Fatal signal|loadLibrary failur' android-logcat.txt; exit 1; fi
 
       - name: Upload Android apk
         if: always() && steps.compile-apk.outcome == 'success'
