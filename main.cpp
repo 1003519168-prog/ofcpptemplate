@@ -1,1006 +1,497 @@
 #include "ofMain.h"
 #include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <ctime>
 
-#ifdef TARGET_ANDROID
-#include "ofxAndroid.h"
-#include "ofWindowSettings.h"
-#include <jni.h>
-#endif
-
-struct EditorTheme {
+struct Combatant {
     string name;
-    ofColor appBg, paneBg, headerBg, activeBorder, inactiveBorder;
-    ofColor activeLineBg, lineNumColor, textColor, keywordColor, stringColor, commentColor;
+    int initRoll = 10;
+    int dexMod = 0;
+    int hp = 25;
+    int maxHp = 25;
+    bool isPlayer = true;
+    bool poisoned = false;
+    bool stunned = false;
+    bool prone = false;
+    bool concentrating = false;
 };
 
-struct VisualLine {
-    string text;
-    string lineNumLabel;
-    size_t startIndex = 0;
-    size_t endIndex = 0;
-    bool hasCursor = false;
-};
-
-struct EditorPane {
-    string fileName = "notes.txt";
-    int fileIndex = 0;
-    string buffer;
-    size_t cursorPos = 0;
-    vector<string> undoStack;
-    vector<string> redoStack;
-    vector<VisualLine> cachedLines;
-    ofRectangle box;
-    float scrollY = 0.0f, maxScrollY = 0.0f, lastTouchY = 0.0f;
-    bool isDragging = false, didDragMove = false;
-};
-
-#ifdef TARGET_ANDROID
-class ofApp : public ofxAndroidApp {
-#else
 class ofApp : public ofBaseApp {
-#endif
 public:
-    EditorPane panes[2];
-    int activePane = 0;
-    bool settingsOpen = false;
-    bool exportModalOpen = false;
-    bool smartFormatExport = true;
-    bool syntaxHighlighting = true;
-    bool splitView = false;
-    bool autoIndent = true;
-    bool useTabs = false;
-    bool wordWrap = true;
-    bool lineNumbers = true;
-    bool draggingSettings = false;
-    bool settingsDidScroll = false;
-
-    int themeIndex = 0;
-    int focusedSetting = 0;
-    int indentSpaces = 4;
-    int fontScale = 175;
-
-    string exportNameInput = "main.cpp";
-    vector<EditorTheme> themes;
-    vector<string> fileList;
-    string baseDir, statusMessage;
-    float statusTimer = 0.0f;
+    int activeTab = 0; // 0 = Dice, 1 = Character/HP, 2 = Initiative
     float uiScale = 1.15f;
-    float settingsScrollY = 0.0f;
-    float lastSettingsTouchY = 0.0f;
 
-    ofRectangle newNoteButton;
-    ofRectangle footerButtons[4];
-    ofRectangle settingsDoneButton;
-    ofRectangle settingsViewport;
-    ofRectangle modalBox, modalInputBox, modalCancelBtn, modalConfirmBtn;
-    vector<ofRectangle> settingRows;
-    vector<ofRectangle> settingMinusButtons;
-    vector<ofRectangle> settingPlusButtons;
+    // Color Palette (High-Contrast Dark Fantasy)
+    ofColor bgCol{14, 16, 22};
+    ofColor cardCol{24, 28, 38};
+    ofColor headerCol{34, 40, 54};
+    ofColor accentCol{218, 165, 32};   // Gold
+    ofColor critCol{72, 219, 132};     // Emerald
+    ofColor failCol{235, 77, 75};      // Crimson
+    ofColor magicCol{130, 110, 245};   // Arcane Purple
+    ofColor textCol{245, 247, 250};
+    ofColor mutedCol{155, 165, 185};
+
+    // Tab 1: Dice Roller State
+    int diceSides[7] = {4, 6, 8, 10, 12, 20, 100};
+    int diceCount = 1;
+    int diceMod = 0;
+    int advMode = 0; // 0 = Normal, 1 = Advantage, 2 = Disadvantage
+    int lastTotal = 20;
+    int lastRaw1 = 20;
+    int lastRaw2 = 0;
+    int lastDieType = 20;
+    string lastBreakdown = "Tap any die below to roll!";
+    vector<string> rollHistory;
+
+    // Tab 2: Character Vitals & Spell Slots
+    int curHp = 38;
+    int maxHp = 38;
+    int tempHp = 0;
+    int deathSuccess = 0;
+    int deathFail = 0;
+    int slotMax[5] = {4, 3, 2, 0, 0};
+    int slotCur[5] = {4, 3, 2, 0, 0};
+
+    // Tab 3: Initiative & Combatants
+    vector<Combatant> roster;
+    int currentTurn = 0;
+    int roundNum = 1;
+
+    // Interactive Hitboxes
+    ofRectangle tabBtns[3];
+    ofRectangle dieBtns[7];
+    ofRectangle countMinusBtn, countPlusBtn, modMinusBtn, modPlusBtn, advBtn, clearHistBtn;
+    ofRectangle hpBtns[6]; // -5, -1, +1, +5, Temp+5, LongRest
+    ofRectangle deathSuccBtns[3], deathFailBtns[3];
+    ofRectangle slotBtns[5][4];
+    ofRectangle initRollAllBtn, initNextTurnBtn, initAddMonsterBtn, initResetBtn;
+    vector<ofRectangle> rowDmgBtns, rowHealBtns, rowCondBtns;
 
     void setup() override {
         ofSetFrameRate(60);
-        themes = {
-            {"OmniNote High Contrast", {8,10,14}, {18,22,29}, {31,38,49}, {0,220,255}, {174,187,203}, {43,54,69,255}, {214,224,237}, {255,255,255}, {255,231,0}, {110,255,168}, {194,204,217}},
-            {"Dracula", {24,25,34}, {40,42,54}, {52,55,70}, {189,147,249}, {68,71,90}, {68,71,90,110}, {98,114,164}, {248,248,242}, {255,121,198}, {241,250,140}, {98,114,164}},
-            {"Monokai", {28,29,24}, {39,40,34}, {54,56,48}, {166,226,46}, {73,72,62}, {73,72,62,120}, {144,144,138}, {248,248,242}, {249,38,114}, {230,219,116}, {117,113,94}},
-            {"Solarized", {0,33,43}, {0,43,54}, {7,54,66}, {42,161,152}, {88,110,117}, {7,54,66,170}, {88,110,117}, {147,161,161}, {133,153,0}, {42,161,152}, {101,123,131}},
-            {"Cyber Nord", {36,41,51}, {46,52,64}, {59,66,82}, {136,192,208}, {76,86,106}, {67,76,94,150}, {129,161,193}, {236,239,244}, {129,161,193}, {163,190,140}, {129,161,193}}
+        ofSeedRandom(static_cast<unsigned int>(std::time(nullptr)));
+
+        roster = {
+            {"Fighter (PC)", 14, 2, 44, 44, true},
+            {"Wizard (PC)", 16, 3, 26, 26, true},
+            {"Cleric (PC)", 11, 1, 34, 34, true},
+            {"Goblin Boss", 15, 2, 21, 21, false},
+            {"Owlbear", 9, 1, 59, 59, false}
         };
-
-        baseDir = ofToDataPath("", true);
-        ofDirectory dir(baseDir);
-        if (!dir.exists()) dir.create(true);
-
-        splitView = ofGetWidth() > ofGetHeight() * 1.1f;
-        refreshFileList();
-        if (fileList.empty()) {
-            panes[0].fileName = "main.cpp";
-            panes[0].buffer = "#include \"ofMain.h\"\n\n// Smart Indent + Big UI Ready!\nvoid setup() {\n    string msg = \"Type { + Enter or } to test smart indent\";\n}\n";
-            panes[0].cursorPos = panes[0].buffer.size();
-            savePane(0);
-
-            panes[1].fileName = "notes.txt";
-            panes[1].buffer = "# OmniNote Pro\n\nTap 'Export As' to save as ANY filename & extension.\n";
-            panes[1].cursorPos = panes[1].buffer.size();
-            savePane(1);
-            refreshFileList();
-        } else {
-            loadFileIntoPane(0, 0);
-            loadFileIntoPane(1, fileList.size() > 1 ? 1 : 0);
-        }
+        sortInitiative();
         layoutUI();
     }
 
     void layoutUI() {
         float w = ofGetWidth();
         float h = ofGetHeight();
-        uiScale = ofClamp(std::min(w / 320.0f, h / 380.0f), 1.0f, 1.45f);
+        uiScale = ofClamp(std::min(w / 340.0f, h / 460.0f), 0.95f, 1.45f);
         float pad = 12.0f * uiScale;
         float gap = 8.0f * uiScale;
-        float headerH = 78.0f * uiScale;
-        float footerH = 76.0f * uiScale;
-        float touchScale = std::max(1.1f, uiScale);
+        float topBarH = 66.0f * uiScale;
+        float tabBarH = 68.0f * uiScale;
 
-        newNoteButton.set(w - pad - 96.0f * uiScale, 9.0f * uiScale, 96.0f * uiScale, 60.0f * touchScale);
-        settingsDoneButton.set(w - pad - 104.0f * uiScale, 9.0f * uiScale, 104.0f * uiScale, 60.0f * touchScale);
+        // Bottom Navigation Tabs
+        float tabW = (w - 2.0f * pad - 2.0f * gap) / 3.0f;
+        float tabY = h - tabBarH + 6.0f * uiScale;
+        for (int i = 0; i < 3; ++i) {
+            tabBtns[i].set(pad + i * (tabW + gap), tabY, tabW, tabBarH - 12.0f * uiScale);
+        }
 
-        float footerY = h - footerH + (footerH - 58.0f * touchScale) * 0.5f;
-        float footerW = (w - 2.0f * pad - 3.0f * gap) / 4.0f;
+        float y0 = topBarH + pad;
+        float availH = h - topBarH - tabBarH - 2.0f * pad;
+
+        // --- TAB 1 LAYOUT (DICE) ---
+        float resultH = 115.0f * uiScale;
+        float ctrlH = 54.0f * uiScale;
+        float ctrlY = y0 + resultH + gap;
+        float halfW = (w - 2.0f * pad - gap) * 0.5f;
+
+        countMinusBtn.set(pad, ctrlY, 48.0f * uiScale, ctrlH);
+        countPlusBtn.set(pad + halfW - 48.0f * uiScale, ctrlY, 48.0f * uiScale, ctrlH);
+        modMinusBtn.set(pad + halfW + gap, ctrlY, 48.0f * uiScale, ctrlH);
+        modPlusBtn.set(w - pad - 48.0f * uiScale, ctrlY, 48.0f * uiScale, ctrlH);
+
+        float advY = ctrlY + ctrlH + gap;
+        advBtn.set(pad, advY, halfW, 50.0f * uiScale);
+        clearHistBtn.set(pad + halfW + gap, advY, halfW, 50.0f * uiScale);
+
+        float diceY = advY + 50.0f * uiScale + gap;
+        float dieW4 = (w - 2.0f * pad - 3.0f * gap) / 4.0f;
+        float dieH = 58.0f * uiScale;
         for (int i = 0; i < 4; ++i) {
-            footerButtons[i].set(pad + i * (footerW + gap), footerY, footerW, 58.0f * touchScale);
+            dieBtns[i].set(pad + i * (dieW4 + gap), diceY, dieW4, dieH);
+        }
+        float dieW3 = (w - 2.0f * pad - 2.0f * gap) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
+            dieBtns[4 + i].set(pad + i * (dieW3 + gap), diceY + dieH + gap, dieW3, dieH);
         }
 
-        float mw = std::min(w - 24.0f * uiScale, 480.0f * uiScale);
-        float mh = 230.0f * touchScale;
-        modalBox.set((w - mw) * 0.5f, (h - mh) * 0.35f, mw, mh);
-        modalInputBox.set(modalBox.x + 16.0f * uiScale, modalBox.y + 80.0f * touchScale, mw - 32.0f * uiScale, 54.0f * touchScale);
-        float mBtnW = (mw - 44.0f * uiScale) * 0.5f;
-        float mBtnY = modalBox.getBottom() - 68.0f * touchScale;
-        modalCancelBtn.set(modalBox.x + 16.0f * uiScale, mBtnY, mBtnW, 52.0f * touchScale);
-        modalConfirmBtn.set(modalCancelBtn.getRight() + 12.0f * uiScale, mBtnY, mBtnW, 52.0f * touchScale);
+        // --- TAB 2 LAYOUT (HP & SPELLS) ---
+        float hpBtnY = y0 + 96.0f * uiScale;
+        float hpBtnW = (w - 2.0f * pad - 3.0f * gap) / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            hpBtns[i].set(pad + i * (hpBtnW + gap), hpBtnY, hpBtnW, 52.0f * uiScale);
+        }
+        hpBtns[4].set(pad, hpBtnY + 52.0f * uiScale + gap, halfW, 48.0f * uiScale);
+        hpBtns[5].set(pad + halfW + gap, hpBtnY + 52.0f * uiScale + gap, halfW, 48.0f * uiScale);
 
-        float contentX = pad;
-        float contentY = headerH;
-        float contentW = std::max(1.0f, w - 2.0f * pad);
-        float contentH = std::max(1.0f, h - headerH - footerH);
-        if (splitView && w > h * 1.1f) {
-            float paneW = (contentW - gap) * 0.5f;
-            panes[0].box.set(contentX, contentY, paneW, contentH);
-            panes[1].box.set(contentX + paneW + gap, contentY, paneW, contentH);
-        } else if (splitView) {
-            float paneH = (contentH - gap) * 0.5f;
-            panes[0].box.set(contentX, contentY, contentW, paneH);
-            panes[1].box.set(contentX, contentY + paneH + gap, contentW, paneH);
+        float dsY = hpBtnY + 114.0f * uiScale;
+        for (int i = 0; i < 3; ++i) {
+            deathSuccBtns[i].set(pad + 135.0f * uiScale + i * 42.0f * uiScale, dsY, 36.0f * uiScale, 36.0f * uiScale);
+            deathFailBtns[i].set(pad + 135.0f * uiScale + i * 42.0f * uiScale, dsY + 44.0f * uiScale, 36.0f * uiScale, 36.0f * uiScale);
+        }
+
+        float spY = dsY + 96.0f * uiScale;
+        for (int lvl = 0; lvl < 5; ++lvl) {
+            for (int s = 0; s < 4; ++s) {
+                slotBtns[lvl][s].set(pad + 110.0f * uiScale + s * 46.0f * uiScale, spY + lvl * 42.0f * uiScale, 38.0f * uiScale, 34.0f * uiScale);
+            }
+        }
+
+        // --- TAB 3 LAYOUT (INITIATIVE) ---
+        float initTopW = (w - 2.0f * pad - 3.0f * gap) / 4.0f;
+        initRollAllBtn.set(pad, y0, initTopW, 50.0f * uiScale);
+        initNextTurnBtn.set(pad + (initTopW + gap), y0, initTopW, 50.0f * uiScale);
+        initAddMonsterBtn.set(pad + 2 * (initTopW + gap), y0, initTopW, 50.0f * uiScale);
+        initResetBtn.set(pad + 3 * (initTopW + gap), y0, initTopW, 50.0f * uiScale);
+
+        rowDmgBtns.resize(roster.size());
+        rowHealBtns.resize(roster.size());
+        rowCondBtns.resize(roster.size());
+        float listY = y0 + 58.0f * uiScale;
+        float rowH = 62.0f * uiScale;
+        for (size_t i = 0; i < roster.size(); ++i) {
+            float ry = listY + i * (rowH + 6.0f * uiScale);
+            rowDmgBtns[i].set(w - pad - 156.0f * uiScale, ry + 8.0f * uiScale, 46.0f * uiScale, 46.0f * uiScale);
+            rowHealBtns[i].set(w - pad - 104.0f * uiScale, ry + 8.0f * uiScale, 46.0f * uiScale, 46.0f * uiScale);
+            rowCondBtns[i].set(w - pad - 52.0f * uiScale, ry + 8.0f * uiScale, 52.0f * uiScale, 46.0f * uiScale);
+        }
+    }
+    void rollDice(int sides) {
+        lastDieType = sides;
+        int sum = 0;
+        string rollsStr;
+
+        if (sides == 20 && diceCount == 1 && advMode != 0) {
+            int r1 = static_cast<int>(ofRandom(1, 21));
+            int r2 = static_cast<int>(ofRandom(1, 21));
+            lastRaw1 = r1;
+            lastRaw2 = r2;
+            int chosen = (advMode == 1) ? std::max(r1, r2) : std::min(r1, r2);
+            sum = chosen;
+            rollsStr = (advMode == 1 ? "ADV[" : "DIS[") + ofToString(r1) + "," + ofToString(r2) + "->" + ofToString(chosen) + "]";
         } else {
-            panes[activePane].box.set(contentX, contentY, contentW, contentH);
-            panes[1 - activePane].box.set(0, 0, 0, 0);
-        }
-
-        float settingsTop = headerH + 8.0f * uiScale;
-        float settingsBottom = h - footerH - 8.0f * uiScale;
-        settingsViewport.set(pad, settingsTop, contentW, std::max(1.0f, settingsBottom - settingsTop));
-        const int rowCount = 15;
-        const float rowH = 64.0f * touchScale;
-        const float rowGap = 8.0f * uiScale;
-        float totalH = rowCount * rowH + (rowCount - 1) * rowGap;
-        float maxScroll = std::max(0.0f, totalH - settingsViewport.height);
-        settingsScrollY = ofClamp(settingsScrollY, 0.0f, maxScroll);
-        settingRows.resize(rowCount);
-        settingMinusButtons.resize(rowCount);
-        settingPlusButtons.resize(rowCount);
-        for (int i = 0; i < rowCount; ++i) {
-            float y = settingsTop + i * (rowH + rowGap) - settingsScrollY;
-            settingRows[i].set(pad, y, contentW, rowH);
-            settingMinusButtons[i].set(w - pad - 118.0f * touchScale, y + (rowH - 54.0f * touchScale) * 0.5f, 54.0f * touchScale, 54.0f * touchScale);
-            settingPlusButtons[i].set(w - pad - 58.0f * touchScale, y + (rowH - 54.0f * touchScale) * 0.5f, 54.0f * touchScale, 54.0f * touchScale);
-        }
-    }
-    void pushUndo(int pIdx) {
-        EditorPane& p = panes[pIdx];
-        if (!p.undoStack.empty() && p.undoStack.back() == p.buffer) return;
-        p.undoStack.push_back(p.buffer);
-        if (p.undoStack.size() > 60) p.undoStack.erase(p.undoStack.begin());
-        p.redoStack.clear();
-    }
-
-    void undoEdit() {
-        EditorPane& p = panes[activePane];
-        if (p.undoStack.empty()) { setStatus("Nothing to undo"); return; }
-        p.redoStack.push_back(p.buffer);
-        p.buffer = p.undoStack.back();
-        p.undoStack.pop_back();
-        p.cursorPos = std::min(p.cursorPos, p.buffer.size());
-        setStatus("Undo");
-    }
-
-    void redoEdit() {
-        EditorPane& p = panes[activePane];
-        if (p.redoStack.empty()) { setStatus("Nothing to redo"); return; }
-        p.undoStack.push_back(p.buffer);
-        p.buffer = p.redoStack.back();
-        p.redoStack.pop_back();
-        p.cursorPos = std::min(p.cursorPos, p.buffer.size());
-        setStatus("Redo");
-    }
-
-    void insertTextAtCursor(const string& str) {
-        EditorPane& p = panes[activePane];
-        pushUndo(activePane);
-        p.cursorPos = std::min(p.cursorPos, p.buffer.size());
-        p.buffer.insert(p.cursorPos, str);
-        p.cursorPos += str.size();
-    }
-
-    string getIndentUnit() {
-        return useTabs ? "\t" : string(static_cast<size_t>(indentSpaces), ' ');
-    }
-
-    void insertIndent() { insertTextAtCursor(getIndentUnit()); }
-
-    void handleSmartChar(char ch) {
-        EditorPane& p = panes[activePane];
-        p.cursorPos = std::min(p.cursorPos, p.buffer.size());
-
-        if (autoIndent && ch == '}') {
-            size_t lineStart = (p.cursorPos == 0) ? string::npos : p.buffer.find_last_of('\n', p.cursorPos - 1);
-            lineStart = (lineStart == string::npos) ? 0 : lineStart + 1;
-            string beforeCursor = p.buffer.substr(lineStart, p.cursorPos - lineStart);
-
-            bool onlyWhitespace = !beforeCursor.empty() &&
-                                  beforeCursor.find_first_not_of(" \t") == string::npos;
-            if (onlyWhitespace) {
-                pushUndo(activePane);
-                size_t removeCount = 0;
-                if (beforeCursor.back() == '\t') {
-                    removeCount = 1;
-                } else {
-                    size_t trailingSpaces = 0;
-                    for (int i = static_cast<int>(beforeCursor.size()) - 1; i >= 0; --i) {
-                        if (beforeCursor[i] == ' ') trailingSpaces++;
-                        else break;
-                    }
-                    removeCount = std::min(trailingSpaces, static_cast<size_t>(indentSpaces));
-                }
-                p.buffer.erase(p.cursorPos - removeCount, removeCount);
-                p.cursorPos -= removeCount;
-                p.buffer.insert(p.cursorPos, 1, '}');
-                p.cursorPos++;
-                return;
-            }
-        }
-        insertTextAtCursor(string(1, ch));
-    }
-
-    void handleNewline() {
-        EditorPane& p = panes[activePane];
-        if (!autoIndent) { insertTextAtCursor("\n"); return; }
-
-        size_t pos = std::min(p.cursorPos, p.buffer.size());
-        size_t start = (pos == 0) ? string::npos : p.buffer.find_last_of('\n', pos - 1);
-        start = (start == string::npos) ? 0 : start + 1;
-        string lineBefore = p.buffer.substr(start, pos - start);
-
-        string lead;
-        for (char c : lineBefore) {
-            if (c == ' ' || c == '\t') lead += c;
-            else break;
-        }
-
-        size_t lastNonSpace = lineBefore.find_last_not_of(" \t\r");
-        char lastChar = (lastNonSpace != string::npos) ? lineBefore[lastNonSpace] : '\0';
-        bool opensBlock = (lastChar == '{' || lastChar == '[' || lastChar == '(' || lastChar == ':');
-
-        size_t nextNonSpace = p.buffer.find_first_not_of(" \t\r", pos);
-        char nextChar = (nextNonSpace != string::npos) ? p.buffer[nextNonSpace] : '\0';
-        bool closesBlockImmediately = (lastChar == '{' && nextChar == '}') ||
-                                      (lastChar == '[' && nextChar == ']') ||
-                                      (lastChar == '(' && nextChar == ')');
-
-        pushUndo(activePane);
-        if (closesBlockImmediately) {
-            string inner = "\n" + lead + getIndentUnit();
-            string outer = "\n" + lead;
-            p.buffer.insert(pos, inner + outer);
-            p.cursorPos = pos + inner.size();
-        } else {
-            string insertion = "\n" + lead + (opensBlock ? getIndentUnit() : "");
-            p.buffer.insert(pos, insertion);
-            p.cursorPos = pos + insertion.size();
-        }
-    }
-
-    void deleteBeforeCursor() {
-        EditorPane& p = panes[activePane];
-        if (p.cursorPos == 0 || p.buffer.empty()) return;
-        pushUndo(activePane);
-
-        if (autoIndent && !useTabs && indentSpaces > 1) {
-            size_t lineStart = p.buffer.find_last_of('\n', p.cursorPos - 1);
-            lineStart = (lineStart == string::npos) ? 0 : lineStart + 1;
-            string prefix = p.buffer.substr(lineStart, p.cursorPos - lineStart);
-            if (!prefix.empty() && prefix.find_first_not_of(' ') == string::npos) {
-                size_t rem = prefix.size() % static_cast<size_t>(indentSpaces);
-                size_t toDel = (rem == 0) ? static_cast<size_t>(indentSpaces) : rem;
-                toDel = std::min(toDel, prefix.size());
-                p.buffer.erase(p.cursorPos - toDel, toDel);
-                p.cursorPos -= toDel;
-                return;
+            lastRaw2 = 0;
+            for (int i = 0; i < diceCount; ++i) {
+                int r = static_cast<int>(ofRandom(1, sides + 1));
+                if (i == 0) lastRaw1 = r;
+                sum += r;
+                if (i > 0) rollsStr += "+";
+                rollsStr += ofToString(r);
             }
         }
 
-        p.buffer.erase(p.cursorPos - 1, 1);
-        p.cursorPos--;
+        lastTotal = sum + diceMod;
+        string modStr = (diceMod == 0) ? "" : (diceMod > 0 ? ("+" + ofToString(diceMod)) : ofToString(diceMod));
+        lastBreakdown = ofToString(diceCount) + "d" + ofToString(sides) + modStr + " (" + rollsStr + ") = " + ofToString(lastTotal);
+
+        rollHistory.insert(rollHistory.begin(), lastBreakdown);
+        if (rollHistory.size() > 12) rollHistory.pop_back();
     }
 
-    void deleteAfterCursor() {
-        EditorPane& p = panes[activePane];
-        if (p.cursorPos >= p.buffer.size()) return;
-        pushUndo(activePane);
-        p.buffer.erase(p.cursorPos, 1);
+    void sortInitiative() {
+        std::sort(roster.begin(), roster.end(), [](const Combatant& a, const Combatant& b) {
+            if (a.initRoll != b.initRoll) return a.initRoll > b.initRoll;
+            return a.dexMod > b.dexMod;
+        });
+        currentTurn = 0;
     }
 
-    void moveCursorHorizontal(int delta) {
-        EditorPane& p = panes[activePane];
-        if (delta < 0 && p.cursorPos > 0) p.cursorPos--;
-        else if (delta > 0 && p.cursorPos < p.buffer.size()) p.cursorPos++;
-    }
-
-    void moveCursorVertical(int delta) {
-        EditorPane& p = panes[activePane];
-        if (p.cachedLines.empty()) return;
-        int curLineIdx = 0;
-        size_t colOffset = 0;
-        for (int i = 0; i < static_cast<int>(p.cachedLines.size()); ++i) {
-            if (p.cursorPos >= p.cachedLines[i].startIndex && p.cursorPos <= p.cachedLines[i].endIndex) {
-                curLineIdx = i;
-                colOffset = p.cursorPos - p.cachedLines[i].startIndex;
-                break;
-            }
+    void rollAllInitiative() {
+        for (auto& c : roster) {
+            c.initRoll = static_cast<int>(ofRandom(1, 21)) + c.dexMod;
         }
-        int targetLine = ofClamp(curLineIdx + delta, 0, static_cast<int>(p.cachedLines.size()) - 1);
-        size_t lineLen = p.cachedLines[targetLine].endIndex - p.cachedLines[targetLine].startIndex;
-        p.cursorPos = p.cachedLines[targetLine].startIndex + std::min(colOffset, lineLen);
-    }
-    string escapeHtml(const string& s) {
-        string out;
-        for (char c : s) {
-            if (c == '&') out += "&amp;";
-            else if (c == '<') out += "&lt;";
-            else if (c == '>') out += "&gt;";
-            else if (c == '"') out += "&quot;";
-            else out += c;
-        }
-        return out;
+        roundNum = 1;
+        sortInitiative();
     }
 
-    string escapeJson(const string& s) {
-        string out;
-        for (char c : s) {
-            if (c == '"') out += "\\\"";
-            else if (c == '\\') out += "\\\\";
-            else if (c == '\n') out += "\\n";
-            else if (c == '\r') out += "\\r";
-            else if (c == '\t') out += "\\t";
-            else out += c;
-        }
-        return out;
-    }
-
-    string escapeCsv(const string& s) {
-        string out = "\"";
-        for (char c : s) {
-            if (c == '"') out += "\"\"";
-            else out += c;
-        }
-        out += "\"";
-        return out;
-    }
-
-    void openExportModal() {
-        exportNameInput = panes[activePane].fileName;
-        exportModalOpen = true;
-        triggerAndroidKeyboard();
-    }
-
-    void executeCustomExport() {
-        string outName = ofTrim(exportNameInput);
-        if (outName.empty()) outName = "untitled.txt";
-        ofStringReplace(outName, "/", "_");
-        ofStringReplace(outName, "\\", "_");
-
-        EditorPane& p = panes[activePane];
-        string ext = ofToLower(ofFilePath::getFileExt(outName));
-        string outPath = ofFilePath::join(baseDir, outName);
-
-        string payload = p.buffer;
-        if (smartFormatExport) {
-            if (ext == "html" || ext == "htm") {
-                payload = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>" + escapeHtml(outName) +
-                          "</title><style>body{background:#12151c;color:#eef2f7;font-family:monospace;padding:24px;white-space:pre-wrap;}</style></head><body>" +
-                          escapeHtml(p.buffer) + "</body></html>\n";
-            } else if (ext == "json") {
-                int lineCount = static_cast<int>(std::count(p.buffer.begin(), p.buffer.end(), '\n')) + 1;
-                payload = "{\n  \"fileName\": \"" + escapeJson(outName) + "\",\n"
-                          "  \"lines\": " + ofToString(lineCount) + ",\n"
-                          "  \"characters\": " + ofToString(p.buffer.size()) + ",\n"
-                          "  \"content\": \"" + escapeJson(p.buffer) + "\"\n}\n";
-            } else if (ext == "csv") {
-                payload = "line_number,content\n";
-                std::stringstream ss(p.buffer);
-                string line;
-                int row = 1;
-                while (std::getline(ss, line)) {
-                    payload += ofToString(row++) + "," + escapeCsv(line) + "\n";
-                }
-            }
-        }
-
-        ofBuffer buf(payload.data(), payload.size());
-        bool ok = ofBufferToFile(outPath, buf, false);
-        if (ok) {
-            p.fileName = outName;
-            refreshFileList();
-            for (size_t i = 0; i < fileList.size(); ++i) {
-                if (fileList[i] == outName) { p.fileIndex = static_cast<int>(i); break; }
-            }
-            setStatus("Exported: " + outName);
-        } else {
-            setStatus("Failed: " + outName);
-        }
-        exportModalOpen = false;
-    }
-
-    void refreshFileList() {
-        fileList.clear();
-        ofDirectory dir(baseDir);
-        dir.listDir();
-        dir.sort();
-        for (size_t i = 0; i < dir.size(); i++)
-            if (dir.getFile(i).isFile()) fileList.push_back(dir.getName(i));
-    }
-
-    void loadFileIntoPane(int pIdx, int fIdx) {
-        if (fileList.empty()) return;
-        int idx = fIdx % static_cast<int>(fileList.size());
-        panes[pIdx].fileIndex = idx;
-        panes[pIdx].fileName = fileList[idx];
-        string path = ofFilePath::join(baseDir, panes[pIdx].fileName);
-        if (ofFile::doesFileExist(path)) {
-            panes[pIdx].buffer = ofBufferFromFile(path).getText();
-            panes[pIdx].cursorPos = panes[pIdx].buffer.size();
-            panes[pIdx].undoStack.clear();
-            panes[pIdx].redoStack.clear();
-            panes[pIdx].scrollY = 0.0f;
-            setStatus("Opened " + panes[pIdx].fileName);
-        }
-    }
-
-    void savePane(int pIdx) {
-        string path = ofFilePath::join(baseDir, panes[pIdx].fileName);
-        ofBuffer buf(panes[pIdx].buffer.data(), panes[pIdx].buffer.size());
-        ofBufferToFile(path, buf, false);
-    }
-
-    void saveAllPanes() { savePane(0); savePane(1); setStatus("Saved " + panes[0].fileName + " & " + panes[1].fileName); }
-
-    void createNewFileInActive() {
-        int n = 1;
-        string name;
-        while (true) {
-            name = "note_" + ofToString(n++) + ".txt";
-            if (!ofFile::doesFileExist(ofFilePath::join(baseDir, name))) break;
-        }
-        panes[activePane].fileName = name;
-        panes[activePane].buffer = "";
-        panes[activePane].cursorPos = 0;
-        panes[activePane].scrollY = 0.0f;
-        savePane(activePane);
-        refreshFileList();
-        for (size_t i = 0; i < fileList.size(); ++i) {
-            if (fileList[i] == name) { panes[activePane].fileIndex = static_cast<int>(i); break; }
-        }
-        setStatus("Created " + name);
-    }
-
-    void cycleNextFileInActive() {
-        refreshFileList();
-        if (!fileList.empty()) loadFileIntoPane(activePane, panes[activePane].fileIndex + 1);
-    }
-
-    void swapHalves() {
-        std::swap(panes[0].fileName, panes[1].fileName);
-        std::swap(panes[0].fileIndex, panes[1].fileIndex);
-        std::swap(panes[0].buffer, panes[1].buffer);
-        std::swap(panes[0].cursorPos, panes[1].cursorPos);
-        std::swap(panes[0].scrollY, panes[1].scrollY);
-        setStatus("Swapped Left <-> Right");
-    }
-
-    void mirrorActiveToOther() {
-        int other = 1 - activePane;
-        panes[other].buffer = panes[activePane].buffer;
-        panes[other].cursorPos = panes[other].buffer.size();
-        savePane(other);
-        setStatus("Copied to other half");
-    }
-
-    void pasteClipboard() {
-        string clip = ofGetWindowPtr()->getClipboardString();
-        if (!clip.empty()) {
-            if (exportModalOpen) exportNameInput += clip;
-            else insertTextAtCursor(clip);
-            setStatus("Pasted text");
-        }
-    }
-
-    void triggerAndroidKeyboard() {
-#ifdef TARGET_ANDROID
-        JNIEnv* env = ofGetJNIEnv();
-        jobject act = ofGetOFActivityObject();
-        if (env && act) {
-            jclass cls = env->GetObjectClass(act);
-            jmethodID mid = env->GetMethodID(cls, "showSoftKeyboard", "()V");
-            if (mid) env->CallVoidMethod(act, mid);
-            env->DeleteLocalRef(cls);
-        }
-#endif
-    }
-
-    void setStatus(const string& msg) { statusMessage = msg; statusTimer = 4.0f; }
-
-    ofColor getStyledLineColor(const string& line, const EditorTheme& th) {
-        if (!syntaxHighlighting) return th.textColor;
-        size_t first = line.find_first_not_of(" \t");
-        if (first == string::npos) return th.textColor;
-        string t = line.substr(first);
-        if (t.rfind("//", 0) == 0 || t.rfind("/*", 0) == 0) return th.commentColor;
-        if (t.rfind("#", 0) == 0) return th.keywordColor;
-        if (t.find('"') != string::npos) return th.stringColor;
-        for (const auto& kw : {"void ", "int ", "float ", "bool ", "string ", "class ", "return", "if ", "for ", "def ", "import "})
-            if (t.find(kw) != string::npos) return th.keywordColor;
-        return th.textColor;
-    }
-
-    void update() override {
-        layoutUI();
-        if (statusTimer > 0.0f) statusTimer -= ofGetLastFrameTime();
-    }
-    void drawText(const string& text, float x, float y, float scale, const ofColor& color) {
+    void drawTxt(const string& s, float x, float y, float sc, ofColor col) {
         ofPushMatrix();
         ofTranslate(x, y);
-        ofScale(scale, scale);
-        ofSetColor(color);
-        ofDrawBitmapString(text, 0, 0);
+        ofScale(sc, sc);
+        ofSetColor(col);
+        ofDrawBitmapString(s, 0, 0);
         ofPopMatrix();
     }
 
-    void drawButton(const ofRectangle& box, const string& label, const EditorTheme& th, bool primary = false) {
-        ofSetColor(primary ? th.activeBorder : th.headerBg);
-        ofDrawRectRounded(box, 10.0f * uiScale);
+    void drawBtn(const ofRectangle& r, const string& label, ofColor fill, ofColor border, ofColor txtCol, float sc = 1.45f) {
+        ofSetColor(fill);
+        ofDrawRectRounded(r, 9.0f * uiScale);
         ofNoFill();
-        ofSetLineWidth(2.2f * uiScale);
-        ofSetColor(primary ? th.activeBorder : th.inactiveBorder);
-        ofDrawRectRounded(box, 10.0f * uiScale);
+        ofSetLineWidth(2.0f * uiScale);
+        ofSetColor(border);
+        ofDrawRectRounded(r, 9.0f * uiScale);
         ofSetLineWidth(1.0f);
         ofFill();
-        float labelScale = 1.55f * uiScale;
-        float maxTextWidth = box.width - 14.0f * uiScale;
-        float estWidth = label.size() * 8.0f * labelScale;
-        if (estWidth > maxTextWidth) labelScale *= maxTextWidth / estWidth;
-        drawText(label, box.x + 8.0f * uiScale, box.y + box.height * 0.5f + 6.0f * uiScale,
-                 labelScale, primary ? th.appBg : th.textColor);
+
+        float s = sc * uiScale;
+        float maxW = r.width - 10.0f * uiScale;
+        float estW = label.size() * 8.0f * s;
+        if (estW > maxW && estW > 0) s *= (maxW / estW);
+        float tx = r.x + (r.width - label.size() * 8.0f * s) * 0.5f;
+        float ty = r.y + r.height * 0.5f + 5.0f * uiScale;
+        drawTxt(label, tx, ty, s, txtCol);
     }
 
-    void drawHeader(const EditorTheme& th, bool inSettings) {
+    void drawDiceTab() {
         float w = ofGetWidth();
-        ofSetColor(th.headerBg);
-        ofDrawRectangle(0, 0, w, 78.0f * uiScale);
-        drawText(inSettings ? "Settings" : "OmniNote", 12.0f * uiScale, 32.0f * uiScale, 2.25f * uiScale, th.textColor);
-        if (!inSettings) {
-            string sub = statusTimer > 0.0f && !statusMessage.empty()
-                ? statusMessage
-                : ((activePane == 0 ? "L: " : "R: ") + panes[activePane].fileName);
-            float maxW = newNoteButton.x - 20.0f * uiScale;
-            size_t maxChars = static_cast<size_t>(maxW / (8.0f * 1.35f * uiScale));
-            if (sub.size() > maxChars && maxChars > 3) sub = sub.substr(0, maxChars - 3) + "...";
-            drawText(sub, 12.0f * uiScale, 60.0f * uiScale, 1.35f * uiScale, th.lineNumColor);
-            drawButton(newNoteButton, "+ Note", th, true);
-        } else {
-            drawButton(settingsDoneButton, "Done", th, true);
+        float pad = 12.0f * uiScale;
+        float y0 = 66.0f * uiScale + pad;
+        float resultH = 115.0f * uiScale;
+
+        // Result Display Card
+        ofSetColor(cardCol);
+        ofDrawRectRounded(pad, y0, w - 2.0f * pad, resultH, 10.0f * uiScale);
+
+        ofColor numCol = textCol;
+        string tag = "";
+        if (lastDieType == 20 && diceCount == 1) {
+            int eff = (advMode == 1) ? std::max(lastRaw1, lastRaw2) : (advMode == 2 ? std::min(lastRaw1, lastRaw2) : lastRaw1);
+            if (eff == 20) { numCol = critCol; tag = "  NAT 20 CRIT!"; }
+            else if (eff == 1) { numCol = failCol; tag = "  CRITICAL FAIL!"; }
+        }
+
+        drawTxt(ofToString(lastTotal) + tag, pad + 16.0f * uiScale, y0 + 54.0f * uiScale, 3.4f * uiScale, numCol);
+        drawTxt(lastBreakdown, pad + 16.0f * uiScale, y0 + 94.0f * uiScale, 1.35f * uiScale, mutedCol);
+
+        // Count & Modifier Controls
+        ofSetColor(cardCol);
+        ofDrawRectRounded(countMinusBtn.x, countMinusBtn.y, countPlusBtn.getRight() - countMinusBtn.x, countMinusBtn.height, 9.0f * uiScale);
+        drawBtn(countMinusBtn, "-", headerCol, accentCol, textCol);
+        drawBtn(countPlusBtn, "+", headerCol, accentCol, textCol);
+        string cntLbl = ofToString(diceCount) + " Dice";
+        drawTxt(cntLbl, countMinusBtn.getRight() + 14.0f * uiScale, countMinusBtn.y + 34.0f * uiScale, 1.45f * uiScale, textCol);
+
+        ofSetColor(cardCol);
+        ofDrawRectRounded(modMinusBtn.x, modMinusBtn.y, modPlusBtn.getRight() - modMinusBtn.x, modMinusBtn.height, 9.0f * uiScale);
+        drawBtn(modMinusBtn, "-", headerCol, accentCol, textCol);
+        drawBtn(modPlusBtn, "+", headerCol, accentCol, textCol);
+        string modLbl = "Mod " + string(diceMod >= 0 ? "+" : "") + ofToString(diceMod);
+        drawTxt(modLbl, modMinusBtn.getRight() + 12.0f * uiScale, modMinusBtn.y + 34.0f * uiScale, 1.45f * uiScale, textCol);
+
+        // Advantage & Clear History
+        string advLabel = (advMode == 0) ? "d20: Normal" : (advMode == 1 ? "d20: ADVANTAGE" : "d20: DISADVANTAGE");
+        ofColor advBorder = (advMode == 1) ? critCol : (advMode == 2 ? failCol : mutedCol);
+        drawBtn(advBtn, advLabel, cardCol, advBorder, textCol, 1.35f);
+        drawBtn(clearHistBtn, "Clear Log", cardCol, mutedCol, mutedCol, 1.35f);
+
+        // Polyhedral Dice Buttons
+        for (int i = 0; i < 7; ++i) {
+            bool isD20 = (diceSides[i] == 20);
+            drawBtn(dieBtns[i], "d" + ofToString(diceSides[i]),
+                    isD20 ? accentCol : headerCol,
+                    isD20 ? accentCol : mutedCol,
+                    isD20 ? bgCol : textCol, 1.7f);
+        }
+
+        // Roll History Log
+        float histY = dieBtns[6].getBottom() + 14.0f * uiScale;
+        drawTxt("RECENT ROLLS", pad, histY + 14.0f * uiScale, 1.25f * uiScale, accentCol);
+        for (size_t i = 0; i < rollHistory.size(); ++i) {
+            float ry = histY + 38.0f * uiScale + i * 24.0f * uiScale;
+            if (ry > tabBtns[0].y - 10.0f * uiScale) break;
+            drawTxt(rollHistory[i], pad + 6.0f * uiScale, ry, 1.3f * uiScale, i == 0 ? textCol : mutedCol);
+        }
+    }
+    void drawCharacterTab() {
+        float w = ofGetWidth();
+        float pad = 12.0f * uiScale;
+        float y0 = 66.0f * uiScale + pad;
+
+        // HP Bar Card
+        ofSetColor(cardCol);
+        ofDrawRectRounded(pad, y0, w - 2.0f * pad, 86.0f * uiScale, 10.0f * uiScale);
+        float pct = ofClamp(static_cast<float>(curHp) / std::max(1, maxHp), 0.0f, 1.0f);
+        ofColor hpCol = (pct > 0.5f) ? critCol : (pct > 0.25f ? accentCol : failCol);
+
+        ofSetColor(bgCol);
+        ofDrawRectRounded(pad + 12.0f * uiScale, y0 + 48.0f * uiScale, w - 2.0f * pad - 24.0f * uiScale, 24.0f * uiScale, 6.0f * uiScale);
+        ofSetColor(hpCol);
+        ofDrawRectRounded(pad + 12.0f * uiScale, y0 + 48.0f * uiScale, (w - 2.0f * pad - 24.0f * uiScale) * pct, 24.0f * uiScale, 6.0f * uiScale);
+
+        string hpText = "HP: " + ofToString(curHp) + " / " + ofToString(maxHp) + (tempHp > 0 ? (" (+" + ofToString(tempHp) + " Temp)") : "");
+        drawTxt(hpText, pad + 14.0f * uiScale, y0 + 34.0f * uiScale, 1.75f * uiScale, textCol);
+
+        drawBtn(hpBtns[0], "-5", headerCol, failCol, failCol);
+        drawBtn(hpBtns[1], "-1", headerCol, failCol, textCol);
+        drawBtn(hpBtns[2], "+1", headerCol, critCol, textCol);
+        drawBtn(hpBtns[3], "+5", headerCol, critCol, critCol);
+        drawBtn(hpBtns[4], "+5 Temp HP", cardCol, magicCol, textCol, 1.35f);
+        drawBtn(hpBtns[5], "Long Rest", cardCol, accentCol, accentCol, 1.35f);
+
+        // Death Saves
+        float dsY = deathSuccBtns[0].y;
+        drawTxt("Death Saves", pad, dsY + 24.0f * uiScale, 1.45f * uiScale, critCol);
+        drawTxt("Death Fails", pad, dsY + 68.0f * uiScale, 1.45f * uiScale, failCol);
+        for (int i = 0; i < 3; ++i) {
+            drawBtn(deathSuccBtns[i], i < deathSuccess ? "OK" : "", i < deathSuccess ? critCol : cardCol, critCol, bgCol, 1.2f);
+            drawBtn(deathFailBtns[i], i < deathFail ? "X" : "", i < deathFail ? failCol : cardCol, failCol, textCol, 1.2f);
+        }
+
+        // Spell Slots
+        float spY = slotBtns[0][0].y;
+        for (int lvl = 0; lvl < 5; ++lvl) {
+            drawTxt("Lvl " + ofToString(lvl + 1) + " Slots", pad, spY + lvl * 42.0f * uiScale + 23.0f * uiScale, 1.4f * uiScale, magicCol);
+            for (int s = 0; s < 4; ++s) {
+                bool avail = (s < slotCur[lvl]);
+                drawBtn(slotBtns[lvl][s], avail ? "*" : "-", avail ? magicCol : cardCol, magicCol, textCol, 1.4f);
+            }
         }
     }
 
-    void drawPane(int idx, const EditorTheme& th) {
-        EditorPane& p = panes[idx];
-        if (p.box.width <= 0 || p.box.height <= 0) return;
-        bool isActive = (idx == activePane);
-        p.cursorPos = std::min(p.cursorPos, p.buffer.size());
+    void drawInitiativeTab() {
+        float w = ofGetWidth();
+        float pad = 12.0f * uiScale;
+        drawBtn(initRollAllBtn, "Roll Init", headerCol, accentCol, accentCol, 1.3f);
+        drawBtn(initNextTurnBtn, "Next Turn", accentCol, accentCol, bgCol, 1.3f);
+        drawBtn(initAddMonsterBtn, "+ Foe", headerCol, critCol, textCol, 1.3f);
+        drawBtn(initResetBtn, "Reset", headerCol, failCol, textCol, 1.3f);
 
-        float scale = fontScale / 100.0f;
-        float charW = 8.0f * scale;
-        float lineH = 20.0f * scale;
-        float headerH = 44.0f * uiScale;
-        int tabW = indentSpaces;
-
-        ofSetColor(th.paneBg);
-        ofDrawRectRounded(p.box, 8.0f * uiScale);
-        ofSetColor(isActive ? th.activeBorder : th.headerBg);
-        ofDrawRectRounded(p.box.x, p.box.y, p.box.width, headerH, 8.0f * uiScale);
-        drawText((idx == 0 ? "L | " : "R | ") + p.fileName + (isActive ? " [ACTIVE]" : ""),
-                 p.box.x + 12.0f * uiScale, p.box.y + 29.0f * uiScale, 1.45f * uiScale,
-                 isActive ? th.appBg : th.textColor);
-
-        float gutterW = lineNumbers ? 46.0f * scale : 12.0f * scale;
-        int maxCols = std::max(8, static_cast<int>((p.box.width - gutterW - 24.0f * uiScale) / charW));
-
-        p.cachedLines.clear();
-        int ln = 1;
-        VisualLine curLine;
-        curLine.lineNumLabel = "1";
-        curLine.startIndex = 0;
-
-        for (size_t i = 0; i <= p.buffer.size(); ++i) {
-            if (isActive && i == p.cursorPos) {
-                curLine.hasCursor = true;
-                if (static_cast<int>(ofGetElapsedTimef() * 2.0f) % 2 == 0) curLine.text += '|';
+        float listY = initRollAllBtn.getBottom() + 8.0f * uiScale;
+        float rowH = 62.0f * uiScale;
+        for (size_t i = 0; i < roster.size(); ++i) {
+            float ry = listY + i * (rowH + 6.0f * uiScale);
+            if (ry + rowH > tabBtns[0].y - 6.0f * uiScale) break;
+            bool isTurn = (static_cast<int>(i) == currentTurn);
+            ofSetColor(isTurn ? headerCol : cardCol);
+            ofDrawRectRounded(pad, ry, w - 2.0f * pad, rowH, 8.0f * uiScale);
+            if (isTurn) {
+                ofNoFill();
+                ofSetLineWidth(2.5f * uiScale);
+                ofSetColor(accentCol);
+                ofDrawRectRounded(pad, ry, w - 2.0f * pad, rowH, 8.0f * uiScale);
+                ofSetLineWidth(1.0f);
+                ofFill();
             }
-            if (i == p.buffer.size()) {
-                curLine.endIndex = i;
-                p.cachedLines.push_back(curLine);
-                break;
-            }
-            char c = p.buffer[i];
-            if (c == '\n') {
-                curLine.endIndex = i;
-                p.cachedLines.push_back(curLine);
-                ln++;
-                curLine = VisualLine();
-                curLine.lineNumLabel = ofToString(ln);
-                curLine.startIndex = i + 1;
-            } else if (c == '\t') {
-                int spaces = tabW - (static_cast<int>(curLine.text.size()) % tabW);
-                for (int s = 0; s < spaces; ++s) {
-                    if (wordWrap && static_cast<int>(curLine.text.size()) >= maxCols) {
-                        curLine.endIndex = i;
-                        p.cachedLines.push_back(curLine);
-                        curLine = VisualLine();
-                        curLine.startIndex = i;
-                    }
-                    curLine.text += ' ';
-                }
-            } else {
-                if (wordWrap && static_cast<int>(curLine.text.size()) >= maxCols) {
-                    curLine.endIndex = i;
-                    p.cachedLines.push_back(curLine);
-                    curLine = VisualLine();
-                    curLine.startIndex = i;
-                }
-                curLine.text += c;
-            }
-        }
 
-        float viewH = p.box.height - headerH - 12.0f * uiScale;
-        float contentH = p.cachedLines.size() * lineH;
-        p.maxScrollY = std::max(0.0f, contentH - viewH);
-        p.scrollY = ofClamp(p.scrollY, 0.0f, p.maxScrollY);
-        float startY = p.box.y + headerH + 22.0f * uiScale - p.scrollY;
+            const Combatant& c = roster[i];
+            string conds = string(c.poisoned ? " [PSN]" : "") + (c.stunned ? " [STN]" : "") + (c.prone ? " [PRN]" : "");
+            drawTxt(ofToString(c.initRoll) + " | " + c.name + conds, pad + 10.0f * uiScale, ry + 26.0f * uiScale, 1.4f * uiScale, c.isPlayer ? textCol : failCol);
+            drawTxt("HP: " + ofToString(c.hp) + "/" + ofToString(c.maxHp), pad + 10.0f * uiScale, ry + 50.0f * uiScale, 1.25f * uiScale, mutedCol);
 
-        for (size_t i = 0; i < p.cachedLines.size(); ++i) {
-            float y = startY + i * lineH;
-            if (y < p.box.y + headerH + 8.0f * uiScale || y > p.box.y + p.box.height - 4.0f) continue;
-            if (p.cachedLines[i].hasCursor) {
-                ofSetColor(th.activeLineBg);
-                ofDrawRectangle(p.box.x + 4.0f * uiScale, y - 14.0f * scale, p.box.width - 8.0f * uiScale, lineH);
-            }
-            ofPushMatrix();
-            ofTranslate(p.box.x + 10.0f * uiScale, y);
-            ofScale(scale, scale);
-            if (lineNumbers && !p.cachedLines[i].lineNumLabel.empty()) {
-                ofSetColor(th.lineNumColor);
-                ofDrawBitmapString(p.cachedLines[i].lineNumLabel, 0, 0);
-            }
-            ofSetColor(getStyledLineColor(p.cachedLines[i].text, th));
-            ofDrawBitmapString(p.cachedLines[i].text, gutterW / scale, 0);
-            ofPopMatrix();
-        }
-
-        ofNoFill();
-        ofSetLineWidth(isActive ? 2.5f * uiScale : 1.5f * uiScale);
-        ofSetColor(isActive ? th.activeBorder : th.inactiveBorder);
-        ofDrawRectRounded(p.box, 8.0f * uiScale);
-        ofSetLineWidth(1.0f);
-        ofFill();
-    }
-
-    void drawExportModal(const EditorTheme& th) {
-        ofSetColor(0, 0, 0, 175);
-        ofDrawRectangle(0, 0, ofGetWidth(), ofGetHeight());
-
-        ofSetColor(th.paneBg);
-        ofDrawRectRounded(modalBox, 12.0f * uiScale);
-        ofNoFill();
-        ofSetLineWidth(2.5f * uiScale);
-        ofSetColor(th.activeBorder);
-        ofDrawRectRounded(modalBox, 12.0f * uiScale);
-        ofSetLineWidth(1.0f);
-        ofFill();
-
-        drawText("Save / Export As (Type Any Name)", modalBox.x + 16.0f * uiScale, modalBox.y + 34.0f * uiScale, 1.5f * uiScale, th.textColor);
-        drawText("e.g. main.cpp, index.html, data.json, notes.md", modalBox.x + 16.0f * uiScale, modalBox.y + 58.0f * uiScale, 1.2f * uiScale, th.lineNumColor);
-
-        ofSetColor(th.appBg);
-        ofDrawRectRounded(modalInputBox, 8.0f * uiScale);
-        ofNoFill();
-        ofSetColor(th.activeBorder);
-        ofDrawRectRounded(modalInputBox, 8.0f * uiScale);
-        ofFill();
-
-        string cursor = (static_cast<int>(ofGetElapsedTimef() * 2.0f) % 2 == 0) ? "|" : "";
-        drawText(exportNameInput + cursor, modalInputBox.x + 12.0f * uiScale, modalInputBox.y + modalInputBox.height * 0.5f + 7.0f * uiScale, 1.65f * uiScale, th.textColor);
-
-        drawButton(modalCancelBtn, "Cancel", th, false);
-        drawButton(modalConfirmBtn, "Export", th, true);
-    }
-    string settingValue(int index) const {
-        switch (index) {
-            case 0: return smartFormatExport ? "On (HTML/JSON/CSV)" : "Raw Text Only";
-            case 1: return themeIndex == 0 ? "High contrast" : themes[themeIndex].name;
-            case 2: return splitView ? "On" : "Off";
-            case 3: return syntaxHighlighting ? "On" : "Off";
-            case 4: return lineNumbers ? "On" : "Off";
-            case 5: return wordWrap ? "On" : "Off";
-            case 6: return autoIndent ? "On" : "Off";
-            case 7: return useTabs ? "Tabs" : "Spaces";
-            case 8: return ofToString(fontScale) + "%";
-            case 9: return ofToString(indentSpaces) + " spaces";
-            case 10: return "Undo";
-            case 11: return "Redo";
-            case 12: return "Swap";
-            case 13: return "Copy";
-            case 14: return "Paste";
-            default: return "";
-        }
-    }
-
-    void drawSettings(const EditorTheme& th) {
-        static const string labels[] = {
-            "Smart HTML/JSON/CSV", "Color theme", "Split view", "Syntax colors",
-            "Line numbers", "Wrap long lines", "Auto-indent", "Indent style",
-            "Editor text size", "Indent width", "Undo last edit", "Redo edit",
-            "Swap notes", "Copy active note", "Paste clipboard"
-        };
-        ofBackground(th.appBg);
-        drawHeader(th, true);
-        for (int i = 0; i < static_cast<int>(settingRows.size()); ++i) {
-            const ofRectangle& row = settingRows[i];
-            if (row.y < settingsViewport.y || row.y + row.height > settingsViewport.getBottom()) continue;
-            ofSetColor(th.paneBg);
-            ofDrawRectRounded(row, 8.0f * uiScale);
-            ofNoFill();
-            ofSetLineWidth(i == focusedSetting ? 2.5f * uiScale : 1.5f * uiScale);
-            ofSetColor(i == focusedSetting ? th.activeBorder : th.inactiveBorder);
-            ofDrawRectRounded(row, 8.0f * uiScale);
-            ofSetLineWidth(1.0f);
-            ofFill();
-
-            drawText(labels[i], row.x + 12.0f * uiScale, row.y + row.height * 0.5f + 6.0f * uiScale, 1.4f * uiScale, th.textColor);
-            if (i == 8 || i == 9) {
-                drawText(settingValue(i), row.x + row.width - 178.0f * uiScale,
-                         row.y + row.height * 0.5f + 6.0f * uiScale, 1.4f * uiScale, th.lineNumColor);
-                drawButton(settingMinusButtons[i], "-", th);
-                drawButton(settingPlusButtons[i], "+", th, true);
-            } else {
-                string value = settingValue(i);
-                float textX = row.x + row.width - (value.size() * 8.0f * 1.4f * uiScale) - 16.0f * uiScale;
-                drawText(value, std::max(row.x + row.width * 0.52f, textX),
-                         row.y + row.height * 0.5f + 6.0f * uiScale, 1.4f * uiScale, th.activeBorder);
-            }
+            drawBtn(rowDmgBtns[i], "-3", bgCol, failCol, failCol, 1.3f);
+            drawBtn(rowHealBtns[i], "+3", bgCol, critCol, critCol, 1.3f);
+            drawBtn(rowCondBtns[i], "Cond", bgCol, magicCol, textCol, 1.15f);
         }
     }
 
     void draw() override {
-        const EditorTheme& th = themes[ofClamp(themeIndex, 0, static_cast<int>(themes.size()) - 1)];
-        ofBackground(th.appBg);
-        if (settingsOpen) { drawSettings(th); return; }
-        drawHeader(th, false);
-        if (splitView) { drawPane(0, th); drawPane(1, th); }
-        else drawPane(activePane, th);
+        ofBackground(bgCol);
+        float w = ofGetWidth();
+        ofSetColor(headerCol);
+        ofDrawRectangle(0, 0, w, 66.0f * uiScale);
+        drawTxt("D&D 5e Companion", 14.0f * uiScale, 42.0f * uiScale, 2.0f * uiScale, accentCol);
+        string sub = "Round " + ofToString(roundNum);
+        drawTxt(sub, w - 125.0f * uiScale, 42.0f * uiScale, 1.5f * uiScale, mutedCol);
 
-        ofSetColor(th.headerBg);
-        ofDrawRectangle(0, ofGetHeight() - 76.0f * uiScale, ofGetWidth(), 76.0f * uiScale);
-        drawButton(footerButtons[0], "Notes", th);
-        drawButton(footerButtons[1], "Export As", th);
-        drawButton(footerButtons[2], "Options", th);
-        drawButton(footerButtons[3], "Save", th, true);
+        if (activeTab == 0) drawDiceTab();
+        else if (activeTab == 1) drawCharacterTab();
+        else drawInitiativeTab();
 
-        if (exportModalOpen) drawExportModal(th);
-    }
-
-    void activateSetting(int index, int x, int y) {
-        switch (index) {
-            case 0: smartFormatExport = !smartFormatExport; break;
-            case 1: themeIndex = (themeIndex + 1) % static_cast<int>(themes.size()); break;
-            case 2: splitView = !splitView; break;
-            case 3: syntaxHighlighting = !syntaxHighlighting; break;
-            case 4: lineNumbers = !lineNumbers; break;
-            case 5: wordWrap = !wordWrap; break;
-            case 6: autoIndent = !autoIndent; break;
-            case 7: useTabs = !useTabs; break;
-            case 8:
-                if (settingMinusButtons[index].inside(x, y)) fontScale = std::max(100, fontScale - 15);
-                else fontScale = std::min(300, fontScale + 15);
-                break;
-            case 9:
-                if (settingMinusButtons[index].inside(x, y)) indentSpaces = std::max(1, indentSpaces - 1);
-                else indentSpaces = std::min(8, indentSpaces + 1);
-                break;
-            case 10: undoEdit(); break;
-            case 11: redoEdit(); break;
-            case 12: swapHalves(); break;
-            case 13: mirrorActiveToOther(); break;
-            case 14: pasteClipboard(); break;
-            default: break;
+        ofSetColor(headerCol);
+        ofDrawRectangle(0, ofGetHeight() - 68.0f * uiScale, w, 68.0f * uiScale);
+        const string names[3] = {"Dice", "HP / Spells", "Combat"};
+        for (int i = 0; i < 3; ++i) {
+            bool sel = (activeTab == i);
+            drawBtn(tabBtns[i], names[i], sel ? accentCol : cardCol, sel ? accentCol : mutedCol, sel ? bgCol : textCol, 1.45f);
         }
-        layoutUI();
     }
-    void keyPressed(int key) override {
-        if (exportModalOpen) {
-            if (key == OF_KEY_ESC) { exportModalOpen = false; return; }
-            if (key == OF_KEY_RETURN) { executeCustomExport(); return; }
-            if (key == OF_KEY_BACKSPACE || key == OF_KEY_DEL) {
-                if (!exportNameInput.empty()) exportNameInput.pop_back();
-                return;
+
+    void mousePressed(int x, int y, int button) override {
+        for (int i = 0; i < 3; ++i) {
+            if (tabBtns[i].inside(x, y)) { activeTab = i; layoutUI(); return; }
+        }
+
+        if (activeTab == 0) {
+            if (countMinusBtn.inside(x, y)) { diceCount = std::max(1, diceCount - 1); return; }
+            if (countPlusBtn.inside(x, y)) { diceCount = std::min(12, diceCount + 1); return; }
+            if (modMinusBtn.inside(x, y)) { diceMod = std::max(-15, diceMod - 1); return; }
+            if (modPlusBtn.inside(x, y)) { diceMod = std::min(25, diceMod + 1); return; }
+            if (advBtn.inside(x, y)) { advMode = (advMode + 1) % 3; return; }
+            if (clearHistBtn.inside(x, y)) { rollHistory.clear(); return; }
+            for (int i = 0; i < 7; ++i) {
+                if (dieBtns[i].inside(x, y)) { rollDice(diceSides[i]); return; }
             }
-            if (key == 22) { pasteClipboard(); return; }
-            if (key >= 32 && key <= 126) exportNameInput += static_cast<char>(key);
-            return;
-        }
-
-        if (key == OF_KEY_F1) { settingsOpen = !settingsOpen; return; }
-        if (key == OF_KEY_ESC && settingsOpen) { settingsOpen = false; return; }
-        if (key == OF_KEY_F2) { activePane = 1 - activePane; layoutUI(); return; }
-        if (key == OF_KEY_F3) { splitView = !splitView; layoutUI(); return; }
-        if (key == OF_KEY_F4 || key == 5) { openExportModal(); return; }
-
-        if (settingsOpen) {
-            if (key == OF_KEY_UP || key == OF_KEY_DOWN || key == OF_KEY_TAB) {
-                int dir = key == OF_KEY_UP ? -1 : 1;
-                focusedSetting = (focusedSetting + dir + 15) % 15;
-                layoutUI();
-            } else if (key == OF_KEY_RETURN || key == ' ') {
-                const ofRectangle& plus = settingPlusButtons[focusedSetting];
-                activateSetting(focusedSetting, static_cast<int>(plus.x + 1), static_cast<int>(plus.y + 1));
+        } else if (activeTab == 1) {
+            auto applyDamage = [&](int dmg) {
+                if (tempHp > 0) {
+                    int absorbed = std::min(tempHp, dmg);
+                    tempHp -= absorbed;
+                    dmg -= absorbed;
+                }
+                curHp = std::max(0, curHp - dmg);
+            };
+            if (hpBtns[0].inside(x, y)) applyDamage(5);
+            else if (hpBtns[1].inside(x, y)) applyDamage(1);
+            else if (hpBtns[2].inside(x, y)) curHp = std::min(maxHp, curHp + 1);
+            else if (hpBtns[3].inside(x, y)) curHp = std::min(maxHp, curHp + 5);
+            else if (hpBtns[4].inside(x, y)) tempHp += 5;
+            else if (hpBtns[5].inside(x, y)) {
+                curHp = maxHp; tempHp = 0; deathSuccess = 0; deathFail = 0;
+                for (int l = 0; l < 5; ++l) slotCur[l] = slotMax[l];
             }
-            return;
-        }
-
-        if (key == OF_KEY_BACKSPACE) deleteBeforeCursor();
-        else if (key == OF_KEY_DEL) deleteAfterCursor();
-        else if (key == OF_KEY_LEFT) moveCursorHorizontal(-1);
-        else if (key == OF_KEY_RIGHT) moveCursorHorizontal(1);
-        else if (key == OF_KEY_UP) moveCursorVertical(-1);
-        else if (key == OF_KEY_DOWN) moveCursorVertical(1);
-        else if (key == OF_KEY_RETURN) handleNewline();
-        else if (key == OF_KEY_TAB) insertIndent();
-        else if (key == 26) undoEdit();
-        else if (key == 25) redoEdit();
-        else if (key == 22) pasteClipboard();
-        else if (key >= 32 && key <= 126) handleSmartChar(static_cast<char>(key));
-    }
-
-    void mouseScrolled(int x, int y, float sx, float sy) override {
-        if (exportModalOpen) return;
-        if (settingsOpen && settingsViewport.inside(x, y)) {
-            settingsScrollY -= sy * 48.0f * uiScale;
-            layoutUI();
-            return;
-        }
-        for (int i = 0; i < 2; ++i)
-            if (panes[i].box.inside(x, y)) panes[i].scrollY -= sy * 32.0f * uiScale;
-    }
-
-    void placeCursorFromTap(int idx, int x, int y) {
-        EditorPane& p = panes[idx];
-        if (p.cachedLines.empty()) { p.cursorPos = p.buffer.size(); return; }
-        float scale = fontScale / 100.0f;
-        float charW = 8.0f * scale;
-        float lineH = 20.0f * scale;
-        float headerH = 44.0f * uiScale;
-        float gutterW = lineNumbers ? 46.0f * scale : 12.0f * scale;
-
-        float relY = y - (p.box.y + headerH + 8.0f * uiScale) + p.scrollY;
-        int lineIdx = ofClamp(static_cast<int>(relY / lineH), 0, static_cast<int>(p.cachedLines.size()) - 1);
-        float relX = x - (p.box.x + 10.0f * uiScale + gutterW);
-        int col = std::max(0, static_cast<int>(std::round(relX / charW)));
-        size_t maxLen = p.cachedLines[lineIdx].endIndex - p.cachedLines[lineIdx].startIndex;
-        p.cursorPos = p.cachedLines[lineIdx].startIndex + std::min<size_t>(col, maxLen);
-    }
-
-    void mousePressed(int x, int y, int btn) override {
-        if (exportModalOpen) {
-            if (modalCancelBtn.inside(x, y)) { exportModalOpen = false; return; }
-            if (modalConfirmBtn.inside(x, y)) { executeCustomExport(); return; }
-            if (modalInputBox.inside(x, y)) { triggerAndroidKeyboard(); return; }
-            return;
-        }
-        if (settingsOpen) {
-            if (settingsDoneButton.inside(x, y)) { settingsOpen = false; draggingSettings = false; return; }
-            if (settingsViewport.inside(x, y)) { draggingSettings = true; settingsDidScroll = false; lastSettingsTouchY = y; }
-            return;
-        }
-        if (newNoteButton.inside(x, y)) { createNewFileInActive(); return; }
-        if (footerButtons[0].inside(x, y)) { cycleNextFileInActive(); return; }
-        if (footerButtons[1].inside(x, y)) { openExportModal(); return; }
-        if (footerButtons[2].inside(x, y)) { settingsOpen = true; settingsScrollY = 0.0f; layoutUI(); return; }
-        if (footerButtons[3].inside(x, y)) { saveAllPanes(); return; }
-
-        for (int i = 0; i < 2; ++i) {
-            if (panes[i].box.inside(x, y)) {
-                activePane = i;
-                panes[i].isDragging = true;
-                panes[i].didDragMove = false;
-                panes[i].lastTouchY = y;
-                break;
+            for (int i = 0; i < 3; ++i) {
+                if (deathSuccBtns[i].inside(x, y)) deathSuccess = (deathSuccess == i + 1) ? i : i + 1;
+                if (deathFailBtns[i].inside(x, y)) deathFail = (deathFail == i + 1) ? i : i + 1;
             }
-        }
-    }
-
-    void mouseDragged(int x, int y, int btn) override {
-        if (exportModalOpen) return;
-        if (settingsOpen && draggingSettings) {
-            float dy = y - lastSettingsTouchY;
-            if (std::abs(dy) > 6.0f * uiScale) settingsDidScroll = true;
-            settingsScrollY -= dy;
-            lastSettingsTouchY = y;
-            layoutUI();
-            return;
-        }
-        for (int i = 0; i < 2; ++i) {
-            if (panes[i].isDragging) {
-                float dy = y - panes[i].lastTouchY;
-                if (std::abs(dy) > 4.0f) panes[i].didDragMove = true;
-                panes[i].scrollY -= dy;
-                panes[i].lastTouchY = y;
-            }
-        }
-    }
-
-    void mouseReleased(int x, int y, int btn) override {
-        if (exportModalOpen) return;
-        if (settingsOpen && draggingSettings) {
-            if (!settingsDidScroll) {
-                for (int i = 0; i < static_cast<int>(settingRows.size()); ++i) {
-                    if (settingRows[i].inside(x, y)) { focusedSetting = i; activateSetting(i, x, y); break; }
+            for (int l = 0; l < 5; ++l) {
+                for (int s = 0; s < 4; ++s) {
+                    if (slotBtns[l][s].inside(x, y)) {
+                        if (s < slotCur[l]) slotCur[l] = s;
+                        else { slotCur[l] = s + 1; slotMax[l] = std::max(slotMax[l], s + 1); }
+                    }
                 }
             }
-            draggingSettings = false;
-            settingsDidScroll = false;
-            return;
-        }
-        for (int i = 0; i < 2; ++i) {
-            if (panes[i].isDragging && !panes[i].didDragMove && panes[i].box.inside(x, y)) {
-                placeCursorFromTap(i, x, y);
-                triggerAndroidKeyboard();
+        } else if (activeTab == 2) {
+            if (initRollAllBtn.inside(x, y)) { rollAllInitiative(); return; }
+            if (initNextTurnBtn.inside(x, y) && !roster.empty()) {
+                currentTurn = (currentTurn + 1) % static_cast<int>(roster.size());
+                if (currentTurn == 0) roundNum++;
+                return;
             }
-            panes[i].isDragging = false;
+            if (initAddMonsterBtn.inside(x, y) && roster.size() < 8) {
+                int r = static_cast<int>(ofRandom(1, 21)) + 1;
+                roster.push_back({"Bandit #" + ofToString(roster.size() + 1), r, 1, 16, 16, false});
+                sortInitiative();
+                layoutUI();
+                return;
+            }
+            if (initResetBtn.inside(x, y)) {
+                for (auto& c : roster) { c.hp = c.maxHp; c.poisoned = c.stunned = c.prone = false; }
+                roundNum = 1; currentTurn = 0;
+                return;
+            }
+            for (size_t i = 0; i < roster.size(); ++i) {
+                if (rowDmgBtns[i].inside(x, y)) { roster[i].hp = std::max(0, roster[i].hp - 3); return; }
+                if (rowHealBtns[i].inside(x, y)) { roster[i].hp = std::min(roster[i].maxHp, roster[i].hp + 3); return; }
+                if (rowCondBtns[i].inside(x, y)) {
+                    if (!roster[i].poisoned && !roster[i].stunned && !roster[i].prone) roster[i].poisoned = true;
+                    else if (roster[i].poisoned) { roster[i].poisoned = false; roster[i].stunned = true; }
+                    else if (roster[i].stunned) { roster[i].stunned = false; roster[i].prone = true; }
+                    else roster[i].prone = false;
+                    return;
+                }
+            }
         }
     }
 
     void windowResized(int w, int h) override { layoutUI(); }
 };
 
-#ifdef TARGET_ANDROID
-shared_ptr<ofApp> *ofapp;
-shared_ptr<ofAppBaseWindow> baseWindow;
-
-int main(int argc, char **argv) {
-    ofxAndroidWindowSettings settings;
-    settings.glesVersion = 2;
-    settings.setSize(1280, 800);
-    settings.windowMode = OF_WINDOW;
-    settings.preserveContextOnPause = true;
-    baseWindow = ofCreateWindow(settings);
-    ofapp = new shared_ptr<ofApp>(new ofApp());
-    ofRunApp(baseWindow, *ofapp);
-    return 0;
-}
-
-void ofAndroidApplicationInit() {}
-void ofAndroidActivityInit() { main(0, nullptr); }
-
-extern "C" JNIEXPORT void JNICALL Java_cc_openframeworks_OFAndroid_init(JNIEnv*, jclass) { ofAndroidApplicationInit(); }
-extern "C" JNIEXPORT void JNICALL Java_cc_openframeworks_OFAndroid_onCreate(JNIEnv*, jclass) { ofAndroidActivityInit(); }
-#else
 int main() {
-    ofGLFWWindowSettings settings;
-    settings.setGLVersion(2, 1);
-    settings.setSize(1280, 800);
-    settings.windowMode = OF_WINDOW;
-    auto window = ofCreateWindow(settings);
-    ofRunApp(window, make_shared<ofApp>());
-    ofRunMainLoop();
+    ofSetupOpenGL(1280, 800, OF_WINDOW);
+    ofRunApp(new ofApp());
     return 0;
 }
-#endif
