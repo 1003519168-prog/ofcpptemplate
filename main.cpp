@@ -3,6 +3,7 @@
 
 #ifdef TARGET_ANDROID
 #include "ofxAndroid.h"
+#include "ofWindowSettings.h"
 #include <jni.h>
 #endif
 //easteregg
@@ -21,7 +22,11 @@ struct EditorPane {
     bool isDragging = false, didDragMove = false;
 };
 
+#ifdef TARGET_ANDROID
+class ofApp : public ofxAndroidApp {
+#else
 class ofApp : public ofBaseApp {
+#endif
 public:
     ofxPanel gui;
     ofxToggle showGuiToggle, syntaxToggle, splitHalfToggle;
@@ -397,8 +402,41 @@ public:
     }
 };
 
+#ifdef TARGET_ANDROID
+shared_ptr<ofApp> *ofapp;
+shared_ptr<ofAppBaseWindow> baseWindow;
+
+int main(int argc, char **argv) {
+    ofxAndroidWindowSettings settings;
+    settings.glesVersion = 2;
+    settings.setSize(1280, 800);
+    settings.windowMode = OF_WINDOW;
+    settings.preserveContextOnPause = true;
+    baseWindow = ofCreateWindow(settings);
+    ofapp = new shared_ptr<ofApp>(new ofApp());
+    ofRunApp(baseWindow, *ofapp);
+    return 0;
+}
+
+void ofAndroidApplicationInit() {}
+
+void ofAndroidActivityInit() {
+    main(0, nullptr);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_cc_openframeworks_OFAndroid_init(JNIEnv*, jclass) {
+    ofAndroidApplicationInit();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_cc_openframeworks_OFAndroid_onCreate(JNIEnv*, jclass) {
+    ofAndroidActivityInit();
+}
+#else
 int main() {
     ofSetupOpenGL(1280, 800, OF_WINDOW);
     ofRunApp(new ofApp());
     return 0;
 }
+#endif

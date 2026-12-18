@@ -100,25 +100,36 @@ jobs:
       - name: Generate Android Project at Runtime
         run: |
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
+          ANDROID_CPP_DIR="$APP_DIR/ofApp/src/main/cpp"
           mkdir -p "$(dirname "$APP_DIR")"
           cp -r /home/runner/of/examples/android/androidEmptyExample "$APP_DIR"
-          rm -rf "$APP_DIR/src"
-          mkdir -p "$APP_DIR/src"
+          test -d "$ANDROID_CPP_DIR"
 
           if [ -f "src/main.cpp" ]; then
-            cp -r src/* "$APP_DIR/src/"
+            cp src/main.cpp "$ANDROID_CPP_DIR/main.cpp"
+            find src -maxdepth 1 -type f -name '*.h' -exec cp {} "$ANDROID_CPP_DIR/" \;
           elif [ -f "main.cpp" ]; then
-            cp main.cpp "$APP_DIR/src/main.cpp"
-            find . -maxdepth 1 -type f -name '*.h' -exec cp {} "$APP_DIR/src/" \;
+            cp main.cpp "$ANDROID_CPP_DIR/main.cpp"
+            find . -maxdepth 1 -type f -name '*.h' -exec cp {} "$ANDROID_CPP_DIR/" \;
           else
             FIRST_CPP=$(find . -maxdepth 3 -name "*.cpp" | head -n 1)
-            cp "$FIRST_CPP" "$APP_DIR/src/main.cpp"
+            test -n "$FIRST_CPP"
+            cp "$FIRST_CPP" "$ANDROID_CPP_DIR/main.cpp"
           fi
 
           if [ -f addons.make ]; then
             cp addons.make "$APP_DIR/addons.make"
           fi
 
+          printf '#include "ofMain.h"\n' > "$ANDROID_CPP_DIR/ofApp.cpp"
+          test -s "$ANDROID_CPP_DIR/main.cpp"
+          cat >> "$ANDROID_CPP_DIR/CMakeLists.txt" <<'EOF'
+
+          file(GLOB OFX_GUI_SOURCES "${PURE_OF_ROOT}/addons/ofxGui/src/*.cpp")
+          target_sources(ofapp PRIVATE ${OFX_GUI_SOURCES})
+          target_include_directories(ofapp PRIVATE "${PURE_OF_ROOT}/addons/ofxGui/src")
+          EOF
+          grep -Fq 'target_sources(ofapp PRIVATE ${OFX_GUI_SOURCES})' "$ANDROID_CPP_DIR/CMakeLists.txt"
           sed -i "s/ndk\.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'.*/ndk.abiFilters 'arm64-v8a'/" "$APP_DIR/ofApp/build.gradle"
           grep -Fq "ndk.abiFilters 'arm64-v8a'" "$APP_DIR/ofApp/build.gradle"
 
