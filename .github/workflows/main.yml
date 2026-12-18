@@ -105,9 +105,15 @@ jobs:
 
           APP_DIR=/home/runner/of/apps/myApps/cloudApp
           ANDROID_CPP_DIR="$APP_DIR/ofApp/src/main/cpp"
+          APP_STRINGS="$APP_DIR/ofApp/src/main/res/values/strings.xml"
+          APP_MANIFEST="$APP_DIR/ofApp/src/main/AndroidManifest.xml"
           mkdir -p "$(dirname "$APP_DIR")"
           cp -r /home/runner/of/examples/android/androidEmptyExample "$APP_DIR"
           test -d "$ANDROID_CPP_DIR"
+          sed -i 's#<string name="APP_NAME">[^<]*</string>#<string name="APP_NAME">OmniNote</string>#' "$APP_STRINGS"
+          grep -Fq '<string name="APP_NAME">OmniNote</string>' "$APP_STRINGS"
+          sed -i 's/android:screenOrientation="sensorLandscape"/android:screenOrientation="fullSensor"/' "$APP_MANIFEST"
+          grep -Fq 'android:screenOrientation="fullSensor"' "$APP_MANIFEST"
 
           if [ -f "src/main.cpp" ]; then
             cp src/main.cpp "$ANDROID_CPP_DIR/main.cpp"

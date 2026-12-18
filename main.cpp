@@ -1,5 +1,6 @@
 #include "ofMain.h"
-#include "ofxGui.h"
+#include <algorithm>
+#include <cmath>
 
 #ifdef TARGET_ANDROID
 #include "ofxAndroid.h"
@@ -28,22 +29,40 @@ class ofApp : public ofxAndroidApp {
 class ofApp : public ofBaseApp {
 #endif
 public:
-    ofxPanel gui;
-    ofxToggle showGuiToggle, syntaxToggle, splitHalfToggle;
-    ofxToggle autoIndentToggle, useTabsToggle, wordWrapToggle, lineNumbersToggle;
-    ofxButton newFileBtn, nextFileBtn, saveBtn, swapPanesBtn, mirrorPaneBtn, pasteBtn, indentBtn, keyboardBtn;
-    ofxIntSlider themeSlider, indentSpacesSlider, fontScaleSlider;
-
     EditorPane panes[2];
     int activePane = 0;
+    bool settingsOpen = false;
+    bool syntaxHighlighting = true;
+    bool splitView = false;
+    bool autoIndent = true;
+    bool useTabs = false;
+    bool wordWrap = true;
+    bool lineNumbers = true;
+    bool draggingSettings = false;
+    bool settingsDidScroll = false;
+    int themeIndex = 0;
+    int focusedSetting = 0;
+    int indentSpaces = 4;
+    int fontScale = 150;
     vector<EditorTheme> themes;
     vector<string> fileList;
     string baseDir, statusMessage;
     float statusTimer = 0.0f;
+    float uiScale = 1.0f;
+    float settingsScrollY = 0.0f;
+    float lastSettingsTouchY = 0.0f;
+    ofRectangle newNoteButton;
+    ofRectangle footerButtons[3];
+    ofRectangle settingsDoneButton;
+    ofRectangle settingsViewport;
+    vector<ofRectangle> settingRows;
+    vector<ofRectangle> settingMinusButtons;
+    vector<ofRectangle> settingPlusButtons;
 
     void setup() override {
         ofSetFrameRate(60);
         themes = {
+            {"OmniNote High Contrast", {8,10,14}, {18,22,29}, {31,38,49}, {0,220,255}, {174,187,203}, {43,54,69,255}, {214,224,237}, {255,255,255}, {255,231,0}, {110,255,168}, {194,204,217}},
             {"Dracula", {24,25,34}, {40,42,54}, {52,55,70}, {189,147,249}, {68,71,90}, {68,71,90,110}, {98,114,164}, {248,248,242}, {255,121,198}, {241,250,140}, {98,114,164}},
             {"Monokai", {28,29,24}, {39,40,34}, {54,56,48}, {166,226,46}, {73,72,62}, {73,72,62,120}, {144,144,138}, {248,248,242}, {249,38,114}, {230,219,116}, {117,113,94}},
             {"Solarized", {0,33,43}, {0,43,54}, {7,54,66}, {42,161,152}, {88,110,117}, {7,54,66,170}, {88,110,117}, {147,161,161}, {133,153,0}, {42,161,152}, {101,123,131}},
@@ -54,37 +73,7 @@ public:
         ofDirectory dir(baseDir);
         if (!dir.exists()) dir.create(true);
 
-        gui.setup("oF Split Studio");
-        gui.setPosition(12, 12);
-        gui.setWidthElements(245);
-
-        newFileBtn.addListener(this, &ofApp::createNewFileInActive);
-        nextFileBtn.addListener(this, &ofApp::cycleNextFileInActive);
-        saveBtn.addListener(this, &ofApp::saveAllPanes);
-        swapPanesBtn.addListener(this, &ofApp::swapHalves);
-        mirrorPaneBtn.addListener(this, &ofApp::mirrorActiveToOther);
-        pasteBtn.addListener(this, &ofApp::pasteClipboard);
-        indentBtn.addListener(this, &ofApp::insertIndent);
-        keyboardBtn.addListener(this, &ofApp::triggerAndroidKeyboard);
-
-        gui.add(showGuiToggle.setup("Show Controls (F1)", true));
-        gui.add(themeSlider.setup("Theme (0-3)", 0, 0, 3));
-        gui.add(syntaxToggle.setup("Syntax Styling", true));
-        gui.add(splitHalfToggle.setup("Split Halves (L/R)", true));
-        gui.add(newFileBtn.setup("+ New File (Active)"));
-        gui.add(nextFileBtn.setup("Next File (Active)"));
-        gui.add(saveBtn.setup("Save Both Halves"));
-        gui.add(swapPanesBtn.setup("Swap Left <-> Right"));
-        gui.add(mirrorPaneBtn.setup("Copy Active -> Other"));
-        gui.add(pasteBtn.setup("Paste Clipboard"));
-        gui.add(indentBtn.setup("Insert Indent"));
-        gui.add(keyboardBtn.setup("Toggle Keyboard"));
-        gui.add(autoIndentToggle.setup("Auto-Indent", true));
-        gui.add(useTabsToggle.setup("Use Tabs (\\t)", false));
-        gui.add(indentSpacesSlider.setup("Indent Spaces", 4, 1, 8));
-        gui.add(wordWrapToggle.setup("Word Wrap", true));
-        gui.add(lineNumbersToggle.setup("Line Numbers", true));
-        gui.add(fontScaleSlider.setup("Text Scale %", 100, 80, 180));
+        splitView = ofGetWidth() > ofGetHeight() * 1.1f;
         refreshFileList();
         if (fileList.empty()) {
             panes[0].fileName = "left_code.cpp";
@@ -102,23 +91,57 @@ public:
     }
 
     void layoutUI() {
-        float w = ofGetWidth(), h = ofGetHeight(), pad = 12.0f, gap = 10.0f;
-        float startX = pad, startY = pad;
-        if (showGuiToggle) {
-            if (w > h * 1.1f) startX = gui.getPosition().x + gui.getWidth() + pad;
-            else startY = gui.getPosition().y + gui.getHeight() + pad;
-        } else {
-            startY = pad + 34.0f;
+        float w = ofGetWidth();
+        float h = ofGetHeight();
+        uiScale = ofClamp(std::min(w / 360.0f, h / 420.0f), 0.85f, 1.25f);
+        float pad = 12.0f * uiScale;
+        float gap = 8.0f * uiScale;
+        float headerH = 70.0f * uiScale;
+        float footerH = 68.0f * uiScale;
+        float touchScale = std::max(1.0f, uiScale);
+
+        newNoteButton.set(w - pad - 86.0f * uiScale, 7.0f * uiScale, 86.0f * uiScale, 56.0f * touchScale);
+        settingsDoneButton.set(w - pad - 94.0f * uiScale, 7.0f * uiScale, 94.0f * uiScale, 56.0f * touchScale);
+        float footerY = h - footerH + (footerH - 52.0f * touchScale) * 0.5f;
+        float footerW = (w - 2.0f * pad - 2.0f * gap) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
+            footerButtons[i].set(pad + i * (footerW + gap), footerY, footerW, 52.0f * touchScale);
         }
-        float availW = std::max(200.0f, w - startX - pad);
-        float availH = std::max(160.0f, h - startY - pad - 30.0f);
-        if (splitHalfToggle) {
-            float halfW = (availW - gap) * 0.5f;
-            panes[0].box.set(startX, startY, halfW, availH);
-            panes[1].box.set(startX + halfW + gap, startY, halfW, availH);
+
+        float contentX = pad;
+        float contentY = headerH;
+        float contentW = std::max(1.0f, w - 2.0f * pad);
+        float contentH = std::max(1.0f, h - headerH - footerH);
+        if (splitView && w > h * 1.1f) {
+            float paneW = (contentW - gap) * 0.5f;
+            panes[0].box.set(contentX, contentY, paneW, contentH);
+            panes[1].box.set(contentX + paneW + gap, contentY, paneW, contentH);
+        } else if (splitView) {
+            float paneH = (contentH - gap) * 0.5f;
+            panes[0].box.set(contentX, contentY, contentW, paneH);
+            panes[1].box.set(contentX, contentY + paneH + gap, contentW, paneH);
         } else {
-            panes[activePane].box.set(startX, startY, availW, availH);
+            panes[activePane].box.set(contentX, contentY, contentW, contentH);
             panes[1 - activePane].box.set(0, 0, 0, 0);
+        }
+
+        float settingsTop = headerH + 8.0f * uiScale;
+        float settingsBottom = h - footerH - 8.0f * uiScale;
+        settingsViewport.set(pad, settingsTop, contentW, std::max(1.0f, settingsBottom - settingsTop));
+        const int rowCount = 13;
+        const float rowH = 54.0f * touchScale;
+        const float rowGap = 6.0f * uiScale;
+        float totalH = rowCount * rowH + (rowCount - 1) * rowGap;
+        float maxScroll = std::max(0.0f, totalH - settingsViewport.height);
+        settingsScrollY = ofClamp(settingsScrollY, 0.0f, maxScroll);
+        settingRows.resize(rowCount);
+        settingMinusButtons.resize(rowCount);
+        settingPlusButtons.resize(rowCount);
+        for (int i = 0; i < rowCount; ++i) {
+            float y = settingsTop + i * (rowH + rowGap) - settingsScrollY;
+            settingRows[i].set(pad, y, contentW, rowH);
+            settingMinusButtons[i].set(w - pad - 106.0f * touchScale, y + (rowH - 48.0f * touchScale) * 0.5f, 48.0f * touchScale, 48.0f * touchScale);
+            settingPlusButtons[i].set(w - pad - 52.0f * touchScale, y + (rowH - 48.0f * touchScale) * 0.5f, 48.0f * touchScale, 48.0f * touchScale);
         }
     }
 
@@ -164,6 +187,12 @@ public:
         panes[activePane].scrollY = 0.0f;
         savePane(activePane);
         refreshFileList();
+        for (size_t i = 0; i < fileList.size(); ++i) {
+            if (fileList[i] == name) {
+                panes[activePane].fileIndex = static_cast<int>(i);
+                break;
+            }
+        }
         setStatus("Created " + name);
     }
 
@@ -187,14 +216,14 @@ public:
         setStatus("Copied to other half");
     }
     string getIndentUnit() {
-        return useTabsToggle ? "\t" : string(static_cast<size_t>(indentSpacesSlider), ' ');
+        return useTabs ? "\t" : string(static_cast<size_t>(indentSpaces), ' ');
     }
 
     void insertIndent() { panes[activePane].buffer += getIndentUnit(); }
 
     void handleNewline() {
         string& buf = panes[activePane].buffer;
-        if (!autoIndentToggle) { buf += '\n'; return; }
+        if (!autoIndent) { buf += '\n'; return; }
         size_t start = buf.find_last_of('\n');
         start = (start == string::npos) ? 0 : start + 1;
         string line = buf.substr(start);
@@ -226,7 +255,7 @@ public:
     void setStatus(const string& msg) { statusMessage = msg; statusTimer = 4.0f; }
 
     ofColor getStyledLineColor(const string& line, const EditorTheme& th) {
-        if (!syntaxToggle) return th.textColor;
+        if (!syntaxHighlighting) return th.textColor;
         size_t first = line.find_first_not_of(" \t");
         if (first == string::npos) return th.textColor;
         string t = line.substr(first);
@@ -243,24 +272,78 @@ public:
         if (statusTimer > 0.0f) statusTimer -= ofGetLastFrameTime();
     }
 
+    void drawText(const string& text, float x, float y, float scale, const ofColor& color) {
+        ofPushMatrix();
+        ofTranslate(x, y);
+        ofScale(scale, scale);
+        ofSetColor(color);
+        ofDrawBitmapString(text, 0, 0);
+        ofPopMatrix();
+    }
+
+    void drawButton(const ofRectangle& box, const string& label, const EditorTheme& th, bool primary = false) {
+        ofSetColor(primary ? th.activeBorder : th.headerBg);
+        ofDrawRectRounded(box, 10.0f * uiScale);
+        ofNoFill();
+        ofSetLineWidth(2.0f * uiScale);
+        ofSetColor(primary ? th.activeBorder : th.inactiveBorder);
+        ofDrawRectRounded(box, 10.0f * uiScale);
+        ofSetLineWidth(1.0f);
+        ofFill();
+        float labelScale = 1.45f * uiScale;
+        float maxTextWidth = box.width - 20.0f * uiScale;
+        float estimatedTextWidth = label.size() * 8.0f * labelScale;
+        if (estimatedTextWidth > maxTextWidth) labelScale *= maxTextWidth / estimatedTextWidth;
+        drawText(label, box.x + 10.0f * uiScale, box.y + box.height * 0.5f + 5.0f * uiScale,
+                 labelScale, primary ? th.appBg : th.textColor);
+    }
+
+    string activeNoteLabel() const {
+        return (activePane == 0 ? "Left note: " : "Right note: ") + panes[activePane].fileName;
+    }
+
+    void drawHeader(const EditorTheme& th, bool inSettings) {
+        float w = ofGetWidth();
+        ofSetColor(th.headerBg);
+        ofDrawRectangle(0, 0, w, 70.0f * uiScale);
+        drawText(inSettings ? "Settings" : "OmniNote", 12.0f * uiScale, 28.0f * uiScale,
+                 2.0f * uiScale, th.textColor);
+        if (!inSettings) {
+            string subtitle = statusTimer > 0.0f && !statusMessage.empty() ? statusMessage : activeNoteLabel();
+            float maxTextWidth = newNoteButton.x - 20.0f * uiScale;
+            size_t maxCharacters = static_cast<size_t>(maxTextWidth / (8.0f * 1.25f * uiScale));
+            if (subtitle.size() > maxCharacters && maxCharacters > 3) {
+                subtitle = subtitle.substr(0, maxCharacters - 3) + "...";
+            }
+            drawText(subtitle, 12.0f * uiScale, 54.0f * uiScale, 1.25f * uiScale, th.lineNumColor);
+            drawButton(newNoteButton, "+ Note", th, true);
+        } else {
+            drawButton(settingsDoneButton, "Done", th, true);
+        }
+    }
+
     void drawPane(int idx, const EditorTheme& th) {
         EditorPane& p = panes[idx];
         if (p.box.width <= 0 || p.box.height <= 0) return;
-        bool isActive = (idx == activePane);
-        float scale = fontScaleSlider / 100.0f, charW = 8.0f * scale, lineH = 15.0f * scale, headerH = 30.0f;
-        int tabW = indentSpacesSlider;
+        bool isActive = idx == activePane;
+        float scale = fontScale / 100.0f;
+        float charW = 8.0f * scale;
+        float lineH = 18.0f * scale;
+        float headerH = 40.0f * uiScale;
+        int tabW = indentSpaces;
 
         ofSetColor(th.paneBg);
-        ofDrawRectRounded(p.box, 8.0f);
+        ofDrawRectRounded(p.box, 8.0f * uiScale);
         ofSetColor(isActive ? th.activeBorder : th.headerBg);
-        ofDrawRectRounded(p.box.x, p.box.y, p.box.width, headerH, 8.0f);
-        ofSetColor(isActive ? th.appBg : th.textColor);
-        ofDrawBitmapString((idx == 0 ? "[L] " : "[R] ") + p.fileName + (isActive ? " *ACTIVE*" : ""), p.box.x + 12.0f, p.box.y + 20.0f);
+        ofDrawRectRounded(p.box.x, p.box.y, p.box.width, headerH, 8.0f * uiScale);
+        drawText((idx == 0 ? "LEFT | " : "RIGHT | ") + p.fileName + (isActive ? " | Active" : ""),
+                 p.box.x + 10.0f * uiScale, p.box.y + 26.0f * uiScale, 1.35f * uiScale,
+                 isActive ? th.appBg : th.textColor);
 
-        string cursor = (isActive && (static_cast<int>(ofGetElapsedTimef() * 2.0f) % 2 == 0)) ? "_" : "";
+        string cursor = (isActive && static_cast<int>(ofGetElapsedTimef() * 2.0f) % 2 == 0) ? "_" : "";
         string display = p.buffer + cursor;
-        float gutterW = lineNumbersToggle ? (40.0f * scale) : 10.0f;
-        int maxCols = std::max(8, static_cast<int>((p.box.width - gutterW - 22.0f) / charW));
+        float gutterW = lineNumbers ? 42.0f * scale : 12.0f * scale;
+        int maxCols = std::max(8, static_cast<int>((p.box.width - gutterW - 24.0f * uiScale) / charW));
 
         vector<string> lines, nums;
         vector<bool> cursorLine;
@@ -270,43 +353,57 @@ public:
 
         for (char c : display) {
             if (c == '\n') {
-                lines.push_back(cur); nums.push_back(firstSub ? ofToString(ln) : ""); cursorLine.push_back(false);
-                cur.clear(); ln++; firstSub = true;
+                lines.push_back(cur);
+                nums.push_back(firstSub ? ofToString(ln) : "");
+                cursorLine.push_back(false);
+                cur.clear();
+                ln++;
+                firstSub = true;
             } else if (c == '\t') {
-                int sp = tabW - (static_cast<int>(cur.size()) % tabW);
-                for (int s = 0; s < sp; s++) {
-                    if (wordWrapToggle && static_cast<int>(cur.size()) >= maxCols) {
-                        lines.push_back(cur); nums.push_back(firstSub ? ofToString(ln) : ""); cursorLine.push_back(false);
-                        cur.clear(); firstSub = false;
+                int spaces = tabW - (static_cast<int>(cur.size()) % tabW);
+                for (int i = 0; i < spaces; ++i) {
+                    if (wordWrap && static_cast<int>(cur.size()) >= maxCols) {
+                        lines.push_back(cur);
+                        nums.push_back(firstSub ? ofToString(ln) : "");
+                        cursorLine.push_back(false);
+                        cur.clear();
+                        firstSub = false;
                     }
                     cur += ' ';
                 }
             } else {
-                if (wordWrapToggle && static_cast<int>(cur.size()) >= maxCols) {
-                    lines.push_back(cur); nums.push_back(firstSub ? ofToString(ln) : ""); cursorLine.push_back(false);
-                    cur.clear(); firstSub = false;
+                if (wordWrap && static_cast<int>(cur.size()) >= maxCols) {
+                    lines.push_back(cur);
+                    nums.push_back(firstSub ? ofToString(ln) : "");
+                    cursorLine.push_back(false);
+                    cur.clear();
+                    firstSub = false;
                 }
                 cur += c;
             }
         }
-        lines.push_back(cur); nums.push_back(firstSub ? ofToString(ln) : ""); cursorLine.push_back(isActive);
+        lines.push_back(cur);
+        nums.push_back(firstSub ? ofToString(ln) : "");
+        cursorLine.push_back(isActive);
 
-        float viewH = p.box.height - headerH - 14.0f, contentH = lines.size() * lineH;
+        float viewH = p.box.height - headerH - 12.0f * uiScale;
+        float contentH = lines.size() * lineH;
         p.maxScrollY = std::max(0.0f, contentH - viewH);
         p.scrollY = ofClamp(p.scrollY, 0.0f, p.maxScrollY);
+        float startY = p.box.y + headerH + 20.0f * uiScale - p.scrollY;
 
-        float startY = p.box.y + headerH + 18.0f - p.scrollY;
-        for (size_t i = 0; i < lines.size(); i++) {
+        for (size_t i = 0; i < lines.size(); ++i) {
             float y = startY + i * lineH;
-            if (y < p.box.y + headerH + 6.0f || y > p.box.y + p.box.height - 6.0f) continue;
+            if (y < p.box.y + headerH + 8.0f * uiScale || y > p.box.y + p.box.height - 4.0f) continue;
             if (cursorLine[i]) {
                 ofSetColor(th.activeLineBg);
-                ofDrawRectangle(p.box.x + 4.0f, y - (11.0f * scale), p.box.width - 8.0f, lineH);
+                ofDrawRectangle(p.box.x + 4.0f * uiScale, y - 13.0f * scale,
+                                p.box.width - 8.0f * uiScale, lineH);
             }
             ofPushMatrix();
-            ofTranslate(p.box.x + 10.0f, y);
+            ofTranslate(p.box.x + 10.0f * uiScale, y);
             ofScale(scale, scale);
-            if (lineNumbersToggle && !nums[i].empty()) {
+            if (lineNumbers && !nums[i].empty()) {
                 ofSetColor(th.lineNumColor);
                 ofDrawBitmapString(nums[i], 0, 0);
             }
@@ -315,41 +412,153 @@ public:
             ofPopMatrix();
         }
 
-        if (p.maxScrollY > 0.0f) {
-            float trackH = p.box.height - headerH - 14.0f;
-            float thumbH = std::max(22.0f, trackH * (viewH / contentH));
-            float thumbY = p.box.y + headerH + 7.0f + (p.scrollY / p.maxScrollY) * (trackH - thumbH);
-            ofSetColor(th.lineNumColor);
-            ofDrawRectRounded(p.box.getRight() - 7.0f, thumbY, 4.0f, thumbH, 2.0f);
-        }
-
         ofNoFill();
-        ofSetLineWidth(isActive ? 2.5f : 1.0f);
+        ofSetLineWidth(isActive ? 2.5f * uiScale : 1.5f * uiScale);
         ofSetColor(isActive ? th.activeBorder : th.inactiveBorder);
-        ofDrawRectRounded(p.box, 8.0f);
+        ofDrawRectRounded(p.box, 8.0f * uiScale);
         ofSetLineWidth(1.0f);
         ofFill();
     }
 
-    void draw() override {
-        const EditorTheme& th = themes[ofClamp(static_cast<int>(themeSlider), 0, 3)];
-
-        ofBackground(th.appBg);
-        if (splitHalfToggle) { drawPane(0, th); drawPane(1, th); }
-        else drawPane(activePane, th);
-
-        if (showGuiToggle) gui.draw();
-        else {
-            ofSetColor(th.headerBg); ofDrawRectRounded(12, 10, 175, 26, 6);
-            ofSetColor(th.activeBorder); ofDrawBitmapString("[Show Controls (F1)]", 20, 27);
+    string settingValue(int index) const {
+        switch (index) {
+            case 0: return themeIndex == 0 ? "High contrast" : themes[themeIndex].name;
+            case 1: return splitView ? "On" : "Off";
+            case 2: return syntaxHighlighting ? "On" : "Off";
+            case 3: return lineNumbers ? "On" : "Off";
+            case 4: return wordWrap ? "On" : "Off";
+            case 5: return autoIndent ? "On" : "Off";
+            case 6: return useTabs ? "Tabs" : "Spaces";
+            case 7: return ofToString(fontScale) + "%";
+            case 8: return ofToString(indentSpaces) + " spaces";
+            case 9: return "Activate";
+            case 10: return "Copy";
+            case 11: return "Paste";
+            case 12: return "Open";
+            default: return "";
         }
-        ofSetColor(statusTimer > 0.0f ? th.activeBorder : th.lineNumColor);
-        ofDrawBitmapString("Theme: " + th.name + " | Active: " + (activePane == 0 ? "LEFT" : "RIGHT") + " | " + statusMessage, 12.0f, ofGetHeight() - 10.0f);
+    }
+
+    void drawSettings(const EditorTheme& th) {
+        static const string labels[] = {
+            "Color theme", "Split view", "Syntax colors", "Line numbers", "Wrap long lines",
+            "Auto-indent", "Indent style", "Editor text size", "Indent width",
+            "Swap notes", "Copy active note", "Paste clipboard", "Show keyboard"
+        };
+        ofBackground(th.appBg);
+        drawHeader(th, true);
+        for (int i = 0; i < static_cast<int>(settingRows.size()); ++i) {
+            const ofRectangle& row = settingRows[i];
+            if (row.y < settingsViewport.y || row.y + row.height > settingsViewport.getBottom()) continue;
+            ofSetColor(th.paneBg);
+            ofDrawRectRounded(row, 8.0f * uiScale);
+            ofNoFill();
+            ofSetLineWidth(i == focusedSetting ? 2.5f * uiScale : 1.5f * uiScale);
+            ofSetColor(i == focusedSetting ? th.activeBorder : th.inactiveBorder);
+            ofDrawRectRounded(row, 8.0f * uiScale);
+            ofSetLineWidth(1.0f);
+            ofFill();
+
+            drawText(labels[i], row.x + 10.0f * uiScale, row.y + row.height * 0.5f + 5.0f * uiScale,
+                     1.2f * uiScale, th.textColor);
+            if (i == 7 || i == 8) {
+                drawText(settingValue(i), row.x + row.width - 154.0f * uiScale,
+                         row.y + row.height * 0.5f + 5.0f * uiScale, 1.25f * uiScale, th.lineNumColor);
+                drawButton(settingMinusButtons[i], "-", th);
+                drawButton(settingPlusButtons[i], "+", th, true);
+            } else {
+                string value = settingValue(i);
+                float textX = row.x + row.width - (value.size() * 8.0f * 1.25f * uiScale) - 16.0f * uiScale;
+                drawText(value, std::max(row.x + row.width * 0.55f, textX),
+                         row.y + row.height * 0.5f + 5.0f * uiScale, 1.25f * uiScale, th.activeBorder);
+            }
+        }
+        ofSetColor(th.lineNumColor);
+        ofDrawRectangle(ofGetWidth() - 5.0f * uiScale, settingsViewport.y, 3.0f * uiScale, settingsViewport.height);
+        float totalH = 13.0f * 54.0f * std::max(1.0f, uiScale) + 12.0f * 6.0f * uiScale;
+        if (totalH > settingsViewport.height) {
+            float thumbH = std::max(30.0f * uiScale, settingsViewport.height * settingsViewport.height / totalH);
+            float maxScroll = totalH - settingsViewport.height;
+            float thumbY = settingsViewport.y + settingsScrollY / maxScroll * (settingsViewport.height - thumbH);
+            ofSetColor(th.activeBorder);
+            ofDrawRectRounded(ofGetWidth() - 5.0f * uiScale, thumbY, 3.0f * uiScale, thumbH, 2.0f * uiScale);
+        }
+    }
+
+    void draw() override {
+        const EditorTheme& th = themes[ofClamp(themeIndex, 0, static_cast<int>(themes.size()) - 1)];
+        ofBackground(th.appBg);
+        if (settingsOpen) {
+            drawSettings(th);
+            return;
+        }
+        drawHeader(th, false);
+        if (splitView) {
+            drawPane(0, th);
+            drawPane(1, th);
+        } else {
+            drawPane(activePane, th);
+        }
+        ofSetColor(th.headerBg);
+        ofDrawRectangle(0, ofGetHeight() - 68.0f * uiScale, ofGetWidth(), 68.0f * uiScale);
+        drawButton(footerButtons[0], "Notes", th);
+        drawButton(footerButtons[1], "Options", th);
+        drawButton(footerButtons[2], "Save", th, true);
+    }
+
+    void activateSetting(int index, int x, int y) {
+        switch (index) {
+            case 0:
+                themeIndex = (themeIndex + 1) % static_cast<int>(themes.size());
+                break;
+            case 1: splitView = !splitView; break;
+            case 2: syntaxHighlighting = !syntaxHighlighting; break;
+            case 3: lineNumbers = !lineNumbers; break;
+            case 4: wordWrap = !wordWrap; break;
+            case 5: autoIndent = !autoIndent; break;
+            case 6: useTabs = !useTabs; break;
+            case 7:
+                if (settingMinusButtons[index].inside(x, y)) fontScale = std::max(100, fontScale - 10);
+                else fontScale = std::min(250, fontScale + 10);
+                break;
+            case 8:
+                if (settingMinusButtons[index].inside(x, y)) indentSpaces = std::max(1, indentSpaces - 1);
+                else indentSpaces = std::min(8, indentSpaces + 1);
+                break;
+            case 9: swapHalves(); break;
+            case 10: mirrorActiveToOther(); break;
+            case 11: pasteClipboard(); break;
+            case 12: triggerAndroidKeyboard(); break;
+            default: break;
+        }
+        layoutUI();
     }
 
     void keyPressed(int key) override {
-        if (key == OF_KEY_F1) { showGuiToggle = !showGuiToggle; return; }
-        if (key == OF_KEY_F2) { activePane = 1 - activePane; return; }
+        if (key == OF_KEY_F1) { settingsOpen = !settingsOpen; return; }
+        if (key == OF_KEY_ESC && settingsOpen) { settingsOpen = false; return; }
+        if (settingsOpen && (key == OF_KEY_UP || key == OF_KEY_DOWN || key == OF_KEY_TAB)) {
+            int direction = key == OF_KEY_UP ? -1 : 1;
+            focusedSetting = (focusedSetting + direction + 13) % 13;
+            const ofRectangle& focusedRow = settingRows[focusedSetting];
+            if (focusedRow.y < settingsViewport.y) settingsScrollY -= settingsViewport.y - focusedRow.y;
+            if (focusedRow.getBottom() > settingsViewport.getBottom()) settingsScrollY += focusedRow.getBottom() - settingsViewport.getBottom();
+            layoutUI();
+            return;
+        }
+        if (settingsOpen && (key == OF_KEY_RETURN || key == ' ')) {
+            const ofRectangle& plus = settingPlusButtons[focusedSetting];
+            activateSetting(focusedSetting, static_cast<int>(plus.x + 1), static_cast<int>(plus.y + 1));
+            return;
+        }
+        if (settingsOpen && (key == OF_KEY_LEFT || key == OF_KEY_RIGHT) && focusedSetting >= 7 && focusedSetting <= 8) {
+            bool decrease = key == OF_KEY_LEFT;
+            if (focusedSetting == 7) fontScale = ofClamp(fontScale + (decrease ? -10 : 10), 100, 250);
+            else indentSpaces = ofClamp(indentSpaces + (decrease ? -1 : 1), 1, 8);
+            return;
+        }
+        if (key == OF_KEY_F2) { activePane = 1 - activePane; layoutUI(); return; }
+        if (key == OF_KEY_F3) { splitView = !splitView; layoutUI(); return; }
         string& buf = panes[activePane].buffer;
         if (key == OF_KEY_BACKSPACE || key == OF_KEY_DEL) { if (!buf.empty()) buf.pop_back(); }
         else if (key == OF_KEY_RETURN) handleNewline();
@@ -360,47 +569,88 @@ public:
     }
 
     void mouseScrolled(int x, int y, float sx, float sy) override {
-        for (int i = 0; i < 2; i++) if (panes[i].box.inside(x, y)) panes[i].scrollY -= sy * 28.0f;
+        if (settingsOpen && settingsViewport.inside(x, y)) {
+            settingsScrollY -= sy * 48.0f * uiScale;
+            layoutUI();
+            return;
+        }
+        for (int i = 0; i < 2; ++i) {
+            if (panes[i].box.inside(x, y)) panes[i].scrollY -= sy * 32.0f * uiScale;
+        }
     }
 
     void mousePressed(int x, int y, int btn) override {
-        if (!showGuiToggle && ofRectangle(12, 10, 175, 26).inside(x, y)) { showGuiToggle = true; return; }
-        for (int i = 0; i < 2; i++) {
+        if (settingsOpen) {
+            if (settingsDoneButton.inside(x, y)) {
+                settingsOpen = false;
+                draggingSettings = false;
+                return;
+            }
+            if (settingsViewport.inside(x, y)) {
+                draggingSettings = true;
+                settingsDidScroll = false;
+                lastSettingsTouchY = y;
+            }
+            return;
+        }
+
+        if (newNoteButton.inside(x, y)) { createNewFileInActive(); return; }
+        if (footerButtons[0].inside(x, y)) { cycleNextFileInActive(); return; }
+        if (footerButtons[1].inside(x, y)) { settingsOpen = true; settingsScrollY = 0.0f; layoutUI(); return; }
+        if (footerButtons[2].inside(x, y)) { saveAllPanes(); return; }
+
+        for (int i = 0; i < 2; ++i) {
             if (panes[i].box.inside(x, y)) {
-                activePane = i; panes[i].isDragging = true; panes[i].didDragMove = false; panes[i].lastTouchY = y; break;
+                activePane = i;
+                panes[i].isDragging = true;
+                panes[i].didDragMove = false;
+                panes[i].lastTouchY = y;
+                break;
             }
         }
     }
 
     void mouseDragged(int x, int y, int btn) override {
-        for (int i = 0; i < 2; i++) {
+        if (settingsOpen && draggingSettings) {
+            float dy = y - lastSettingsTouchY;
+            if (std::abs(dy) > 6.0f * uiScale) settingsDidScroll = true;
+            settingsScrollY -= dy;
+            lastSettingsTouchY = y;
+            layoutUI();
+            return;
+        }
+        for (int i = 0; i < 2; ++i) {
             if (panes[i].isDragging) {
                 float dy = y - panes[i].lastTouchY;
                 if (std::abs(dy) > 4.0f) panes[i].didDragMove = true;
-                panes[i].scrollY -= dy; panes[i].lastTouchY = y;
+                panes[i].scrollY -= dy;
+                panes[i].lastTouchY = y;
             }
         }
     }
 
     void mouseReleased(int x, int y, int btn) override {
-        for (int i = 0; i < 2; i++) {
+        if (settingsOpen && draggingSettings) {
+            if (!settingsDidScroll) {
+                for (int i = 0; i < static_cast<int>(settingRows.size()); ++i) {
+                    if (settingRows[i].inside(x, y)) {
+                        focusedSetting = i;
+                        activateSetting(i, x, y);
+                        break;
+                    }
+                }
+            }
+            draggingSettings = false;
+            settingsDidScroll = false;
+            return;
+        }
+        for (int i = 0; i < 2; ++i) {
             if (panes[i].isDragging && !panes[i].didDragMove && panes[i].box.inside(x, y)) triggerAndroidKeyboard();
             panes[i].isDragging = false;
         }
     }
 
     void windowResized(int w, int h) override { layoutUI(); }
-
-    void exit() override {
-        newFileBtn.removeListener(this, &ofApp::createNewFileInActive);
-        nextFileBtn.removeListener(this, &ofApp::cycleNextFileInActive);
-        saveBtn.removeListener(this, &ofApp::saveAllPanes);
-        swapPanesBtn.removeListener(this, &ofApp::swapHalves);
-        mirrorPaneBtn.removeListener(this, &ofApp::mirrorActiveToOther);
-        pasteBtn.removeListener(this, &ofApp::pasteClipboard);
-        indentBtn.removeListener(this, &ofApp::insertIndent);
-        keyboardBtn.removeListener(this, &ofApp::triggerAndroidKeyboard);
-    }
 };
 
 #ifdef TARGET_ANDROID
