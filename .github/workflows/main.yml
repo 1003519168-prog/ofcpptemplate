@@ -143,6 +143,7 @@ jobs:
           test -f ../../lib/android/x86_64/libopenFrameworksAndroid.so
 
       - name: Compile Android apk
+        id: compile-apk
         working-directory: /home/runner/of/apps/myApps/cloudApp
         run: |
           chmod +x gradlew
@@ -171,10 +172,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            set -euo pipefail
-            APK="$(find /home/runner/of/apps/myApps/cloudApp -type f -name '*.apk' | sort | head -n 1)"
-            test -n "$APK"
-            adb install "$APK"
+            adb install "$(find /home/runner/of/apps/myApps/cloudApp -type f -name '*.apk' | sort | head -n 1)"
             adb logcat -c
             adb shell monkey -p cc.openframeworks.androidEmptyExample 1
             sleep 20
@@ -188,6 +186,7 @@ jobs:
             fi
 
       - name: Upload Android apk
+        if: always() && steps.compile-apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: android-apk-debug
