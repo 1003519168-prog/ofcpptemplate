@@ -212,12 +212,13 @@ public:
 
     void triggerAndroidKeyboard() {
 #ifdef TARGET_ANDROID
-        JNIEnv* env = ofxGetJNIEnv();
-        jobject act = ofxGetOFActivity();
+        JNIEnv* env = ofGetJNIEnv();
+        jobject act = ofGetOFActivityObject();
         if (env && act) {
             jclass cls = env->GetObjectClass(act);
             jmethodID mid = env->GetMethodID(cls, "showSoftKeyboard", "()V");
             if (mid) env->CallVoidMethod(act, mid);
+            env->DeleteLocalRef(cls);
         }
 #endif
     }
